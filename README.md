@@ -8,11 +8,12 @@ A static web app: no server, no build step. Scans stay in the phone's own databa
 - On phones whose browser offers no real photos (iPhones), the phone's own camera takes the picture; elsewhere `js/camera.js` shows a live camera
 - `js/ocr.js` + `vendor/tesseract` read text on the phone (Turkish and English)
 - `js/fields.js` picks out invoice facts, `js/pdf.js` and `js/office.js` write the files
+- `js/report.js` packs what the reader saw, when a page could not be read and the person wants to pass it on
 - `js/request.js` makes and reads request links, `js/send.js` shares files and posts to a webhook
 
 Run: any static server, e.g. `python -m http.server 8766`. The camera needs `localhost` or HTTPS.
 
-Test: `node --test test/*.test.mjs`, then `node test/e2e.mjs` (needs Chrome and ffmpeg; `scan`, `hold`, `phone`, `request` or `rest` runs one part).
+Test: `node --test test/*.test.mjs`, then `node test/e2e.mjs` (needs Chrome and ffmpeg; `scan`, `hold`, `phone`, `request`, `rest` or `read` runs one part).
 
 On a real phone: `node test/phone.mjs` opens the app over HTTPS to phones on the same Wi-Fi and prints the address. The phone warns about the certificate once. Errors and timings from the phone show up in that window. A button on the page can also send the photo to `.phone/photos` on the computer; nothing is sent without pressing it.
 

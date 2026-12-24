@@ -66,7 +66,7 @@ async function keepView(page, c, show, base) {
   await saveFiles(files);
 }
 function measure(page) { const { W, H } = pageSize(page.quad, page.sw, page.sh, FULL), side = page.turn % 2; page.w = side ? H : W; page.h = side ? W : H; }
-const forget = (page) => { page.read = false; page.poor = false; page.text = null; };
+const forget = (page) => { page.read = page.poor = page.shaky = false; page.text = null; page.how = null; };
 
 let last = { id: "", rev: 0, buf: null, w: 0, h: 0 }; // the flat copy of the page being looked at
 const keepBase = (page, buf, w, h) => (last = { id: page.id, buf, w, h });

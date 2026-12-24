@@ -480,12 +480,15 @@ function paperLight(d, w, h) {
   // black or has a colour that shade never has; there the paper around it counts.
   const [R, G, B] = grid, lum = new Float32Array(n); for (let o = 0; o < n; o++) lum[o] = R[o] * 0.3 + G[o] * 0.59 + B[o] * 0.11 + 1;
   const paper = rank(lum, 0.9), rg = new Float32Array(n), bg = new Float32Array(n); for (let o = 0; o < n; o++) { rg[o] = (R[o] + 4) / (G[o] + 4); bg[o] = (B[o] + 4) / (G[o] + 4); }
-  const bx = 5, by = 7, tone = []; for (let j = 0; j < by; j++) for (let i = 0; i < bx; i++) { const p = [], q = []; for (let y = Math.floor((j * ch) / by); y < Math.floor(((j + 1) * ch) / by); y += 2) for (let x = Math.floor((i * cw) / bx); x < Math.floor(((i + 1) * cw) / bx); x += 2) { p.push(rg[y * cw + x]); q.push(bg[y * cw + x]); } tone.push(p.length ? [rank(p, 0.5), rank(q, 0.5)] : [1, 1]); }
+  const bx = 5, by = 7, tone = []; for (let j = 0; j < by; j++) for (let i = 0; i < bx; i++) { const p = [], q = [], bright = paper * 0.55; for (let y = Math.floor((j * ch) / by); y < Math.floor(((j + 1) * ch) / by); y += 2) for (let x = Math.floor((i * cw) / bx); x < Math.floor(((i + 1) * cw) / bx); x += 2) if (lum[y * cw + x] > bright) { p.push(rg[y * cw + x]); q.push(bg[y * cw + x]); } tone.push(p.length > 6 ? [rank(p, 0.5), rank(q, 0.5)] : null); }
+  const known = tone.filter(Boolean), usual = known.length ? [rank(known.map((t) => t[0]), 0.5), rank(known.map((t) => t[1]), 0.5)] : [1, 1];
+  // A block that is all picture or panel says nothing about the light.
+  for (let i = 0; i < tone.length; i++) if (!tone[i] || Math.abs(tone[i][0] / usual[0] - 1) > 0.16 || Math.abs(tone[i][1] / usual[1] - 1) > 0.2) tone[i] = usual;
   const solid = new Uint8Array(n); let found = 0;
   for (let y = 0, o = 0; y < ch; y++) for (let x = 0; x < cw; x++, o++) {
     const [tr, tb] = tone[Math.min(by - 1, ((y * by) / ch) | 0) * bx + Math.min(bx - 1, ((x * bx) / cw) | 0)], q = lum[o] / paper, dark = 1 - Math.min(1, q), r = rg[o] / tr, b = bg[o] / tb;
     // Shade is a little bluer than lamplight: that much is allowed, the more so the darker it is.
-    if (q < 0.2 || r > 1.12 + dark * 0.35 || b < 0.88 - dark * 0.3 || r < 0.86 - dark * 0.75 || b > 1.14 + dark * 1.1) { solid[o] = 1; found++; }
+    if (q < 0.2 || r > 1.12 + dark * 0.2 || b < 0.88 - dark * 0.2 || r < 0.9 - dark * 0.4 || b > 1.1 + dark * 0.5) { solid[o] = 1; found++; }
   }
   if (found && found < n * 0.6) { const wide = spread(Float32Array.from(solid), cw, ch, 2); for (let o = 0; o < n; o++) solid[o] = wide[o]; grid = grid.map((g) => fillIn(g, solid, cw, ch)); }
   return { cell, cw, ch, grid: grid.map((g) => blur(g, cw, ch, 1)) };

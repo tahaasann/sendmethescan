@@ -1,7 +1,7 @@
-// End to end, in a phone-sized Chrome with a fake camera: node test/e2e.mjs [scan|hold|phone|request|rest]
+// End to end, in a phone-sized Chrome with a fake camera: node test/e2e.mjs [scan|hold|phone|request|rest|read]
 import { writeFileSync } from "node:fs"; import path from "node:path";
 import { browser, serve, ok, failures, sleep, OUT } from "./browser.mjs";
-import { makeSamples, photos } from "./samples.mjs"; import { heldPhotos, shadedPhoto, LETTER_WORDS } from "./pages.mjs"; import { existsSync } from "node:fs"; import { execFileSync } from "node:child_process";
+import { makeSamples, photos } from "./samples.mjs"; import { heldPhotos, shadedPhoto, LETTER_WORDS } from "./pages.mjs"; import { paperPhotos, badPhoto, wordsOf, PAPERS } from "./papers.mjs"; import { existsSync, readFileSync } from "node:fs"; import { execFileSync } from "node:child_process";
 
 const only = process.argv[2]; await makeSamples();
 const CAMERA = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", `--use-file-for-fake-video-capture=${photos.video}`];
@@ -53,7 +53,7 @@ async function holding() {
   await p.tap("text=Metin ve veri"); await p.tap("text=Metni oku"); await p.until("document.querySelector('.page-text textarea')", "metin okuma", 60000); const text = (await p.js(grabFile())).pages[0].text.toLocaleLowerCase("tr"), hit = LETTER_WORDS.filter((x) => text.includes(x)).length; ok("elde ve yan tutulan mektup okundu", hit / LETTER_WORDS.length > 0.95, hit + "/" + LETTER_WORDS.length + " kelime");
   // Pages stored by the first release have only the photo, the full page and a thumbnail, and no idea which way is up.
   await p.js("(async()=>{const S=await import('./js/store.js'),P=await import('./js/pictures.js');const [d]=await S.listDocs(),g=d.pages[0];await P.fullPage(g);const db=await new Promise(r=>{const q=indexedDB.open('sendmethescan',1);q.onsuccess=()=>r(q.result)});await new Promise(r=>{const t=db.transaction('files','readwrite');for(const k of [':view',':base'])t.objectStore('files').delete(g.id+k);t.oncomplete=r});db.close();for(const k of ['sw','sh','sure','poor','outFor','read'])delete g[k];g.turn=0;g.text=null;await S.saveDoc(d)})()");
-  await p.send("Page.reload"); await p.tap(".paper"); await p.until("document.querySelector('.rail img')?.naturalWidth", "ilk sürümün belgesi"); await p.tap("text=Metin ve veri"); await p.tap("text=Metni oku"); await p.until("document.querySelector('.page-text textarea')", "eski belge okuma", 60000); const old = (await p.js(grabFile())).pages[0]; ok("ilk sürümde yan taranan belge okununca düzeldi", old.turn === 3 && old.text.length > 800, `dönüş ${old.turn}, ${old.text.length} harf`);
+  await p.send("Page.reload"); await p.tap(".paper"); await p.until("document.querySelector('.rail img')?.naturalWidth", "ilk sürümün belgesi"); await p.tap("text=Metin ve veri"); await p.tap("text=Metni oku"); await p.until("document.querySelector('.page-text textarea')", "eski belge okuma", 60000); const old = (await p.js(grabFile())).pages[0]; ok("ilk sürümde yan taranan belge okununca düzeldi", old.turn === 3 && old.text.length > 800, `dönüş ${old.turn}, ${old.text.length} harf, ${old.how.tried}`);
   await p.send("Emulation.setDeviceMetricsOverride", { width: 667, height: 331, deviceScaleFactor: 2, mobile: true }); await p.tap("text=Sayfalar"); await sleep(400); await p.shot("42-yatay-belge"); ok("yatayda taşma yok", await p.js("document.documentElement.scrollWidth<=667"));
   await p.tap("text=Köşeler"); await p.until("document.querySelector('.crop-dot')"); await sleep(300); await p.shot("43-yatay-kose"); ok("yatayda köşe ekranı kullanılabilir", (await p.js("document.querySelector('.crop-stage').clientHeight")) > 240, await p.js("document.querySelector('.crop-stage').clientHeight") + " px"); await p.js("history.back()"); await sleep(200); await p.tap("text=Sayfa ekle"); await p.until("document.querySelector('.shutter:not(:disabled)')"); await sleep(900); await p.shot("44-yatay-kamera");
   console.log("       süreler: " + (await p.js("window.__t.map(o=>JSON.stringify(o)).join('\\n         ')")));
@@ -112,5 +112,26 @@ async function rest(site) {
   const noise = p.errors.filter((e) => !/net::ERR|Failed to load|favicon/.test(e)); ok("hata yok", !noise.length, noise.join(" | ")); await b.close();
 }
 
-for (const [name, run] of Object.entries({ scan: scanning, hold: holding, phone, request: requesting, rest })) if (!only || only === name) { const site = await serve(); try { await run(site); } catch (e) { ok(name, false, e.message.split("\n").slice(0, 4).join(" / ")); } finally { try { site.close(); } catch {} } }
+// Everyday papers, read with the engine an iPhone 7 gets (no SIMD): each word of
+// the paper that comes out counts. Photos and tables must not make it give up.
+async function reading(plain) {
+  const site = await serve(undefined, "/app", { "-relaxedsimd-lstm": "-lstm", "-simd-lstm": "-lstm" }), LEAST = { ozgecmis: 0.8, fatura: 0.9, resmi: 0.9 }, all = Object.keys(PAPERS).filter((n) => n !== "karalama");
+  await paperPhotos(); const upside = await paperPhotos(["fotografli", "form"], { upright: 1, tag: "-y1" }), jobs = [...all.map((n) => [n, path.join(OUT, `kagit-${n}.jpg`)]), ["fotografli", upside.fotografli, "yan "], ["form", upside.form, "yan "], ...[["fatura", "uzak"], ["fatura", "bulanik"], ["form", "titrek"], ["resmi", "karanlik"], ["fotografli", "karanlik"]].map(([n, k]) => [n, badPhoto(n, k), k + " "])];
+  const one = async () => { const b = await browser(), p = await b.page({ before: lang("tr") }); await p.open(site.url); let j; while ((j = jobs.shift())) {
+    const [n, f, how = ""] = j, r = await p.js(`(async()=>{const P=await import('./js/pictures.js'),O=await import('./js/ocr.js');const c=await P.openPicture(new Blob([Uint8Array.from(atob('${readFileSync(f).toString("base64")}'),x=>x.charCodeAt(0))],{type:'image/jpeg'})),f=await P.findIn(c,true),g=await P.newPage(c,f&&f.quad,'clean');P.free(c);await O.readText({id:'x'+Math.random(),pages:[g],kind:'document'},'tr');return{poor:g.poor,shaky:g.shaky,text:g.text,how:g.how}})()`);
+    const full = r.text.toLocaleLowerCase(PAPERS[n][0]), w = wordsOf(n), hit = w.filter((x) => full.includes(x)).length; ok("okundu: " + how + n, !r.poor && (/^(yan )?$/.test(how) ? !r.shaky && hit >= w.length * (LEAST[n] || 0.95) : hit >= w.length * 0.75), `${hit}/${w.length} kelime, ${r.how.s} sn, ${r.how.tried}`); }
+    ok("hata yok", !p.errors.length, p.errors.join(" | ")); await b.close(); };
+  const giveUp = async () => {
+    const b = await browser(), p = await b.page({ before: lang("tr") + SHARE }); await p.open(site.url);
+    for (const n of ["karalama"]) { const id = await p.js(`(async()=>{const P=await import('./js/pictures.js'),S=await import('./js/store.js');const c=await P.openPicture(new Blob([Uint8Array.from(atob('${readFileSync(path.join(OUT, `kagit-${n}.jpg`)).toString("base64")}'),x=>x.charCodeAt(0))],{type:'image/jpeg'})),f=await P.findIn(c,true),g=await P.newPage(c,f&&f.quad,'clean');await S.saveDoc({id:'${n}',name:'${n}',created:Date.now(),kind:'document',pages:[g]});return 1})()`);
+      await p.open(site.url + "?" + n); await p.tap(".paper"); await p.tap("text=Metin ve veri"); await p.tap("text=Metni oku"); await p.until("document.querySelector('.page-text textarea')", "metin okuma", 60000); await sleep(150); await p.shot("20-" + n);
+      const d = await p.js(`import('./js/store.js').then(s=>s.getDoc('${n}')).then(d=>({poor:d.pages[0].poor,shaky:d.pages[0].shaky,text:d.pages[0].text,how:d.pages[0].how}))`); ok(n + ": okunamadığı söyleniyor", d.poor && !d.text, JSON.stringify(d).slice(0, 500));
+      ok("okuyucunun kendisi çalışıyor", d.how.test === "Test 12345 paper scan", d.how.test);
+      await p.tap("text=Okuma raporunu paylaş"); await p.until("document.querySelector('.sheet .button.primary:not([disabled])')", "rapor", 15000); await sleep(350); await p.shot("21-rapor"); await p.js("document.querySelector('.sheet .button.primary').click()"); await p.until("window.__shared.length", "paylaşım");
+      const f = (await p.js("window.__shared[0].files")); ok("rapor: iki resim, bir metin", f.map((x) => x.name + ":" + x.type).join() === "reader.jpg:image/jpeg,photo.jpg:image/jpeg,reading.txt:text/plain" && f.every((x) => x.size > 300), f.map((x) => x.name + " " + x.size).join(", ")); }
+    ok("hata yok", !p.errors.length, p.errors.join(" | ")); await b.close(); };
+  await Promise.all([one(), one(), one(), giveUp()]); site.close();
+}
+
+for (const [name, run] of Object.entries({ scan: scanning, hold: holding, phone, request: requesting, rest, read: reading })) if (!only || only === name) { const site = await serve(); try { await run(site); } catch (e) { ok(name, false, e.message.split("\n").slice(0, 4).join(" / ")); } finally { try { site.close(); } catch {} } }
 process.exit(failures() ? 1 : 0);

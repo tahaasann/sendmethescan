@@ -7,10 +7,10 @@ export const OUT = process.env.OUT || path.join(os.tmpdir(), "smts-e2e"); mkdirS
 const CHROME = process.env.CHROME || "C:/Program Files/Google/Chrome/Application/chrome.exe";
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".webmanifest": "application/manifest+json", ".gz": "application/gzip" };
-export async function serve(root = ROOT, prefix = "/app") {
+export async function serve(root = ROOT, prefix = "/app", swap = {}) {
   const hits = [];
   const s = http.createServer((q, r) => {
-    const u = decodeURIComponent(q.url.split("?")[0]); hits.push(u);
+    let u = decodeURIComponent(q.url.split("?")[0]); hits.push(u); for (const k in swap) u = u.replace(k, swap[k]);
     let p = path.join(root, u.startsWith(prefix) ? u.slice(prefix.length) || "/" : u); if (p.endsWith(path.sep)) p += "index.html";
     if (!u.startsWith(prefix) || !existsSync(p)) { r.writeHead(404); return r.end(); }
     r.writeHead(200, { "content-type": TYPES[path.extname(p)] || "application/octet-stream" }); r.end(readFileSync(p));
@@ -30,7 +30,7 @@ export async function browser(flags = []) {
       if (d.method === "Runtime.exceptionThrown") errors.push(d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.text);
       if (d.method === "Runtime.consoleAPICalled" && d.params.type === "error") errors.push("console: " + d.params.args.map((a) => a.description || a.value).join(" "));
       // The text reader mutters about specks too small to be letters; that is no error.
-      if (d.method === "Log.entryAdded" && d.params.entry.level === "error" && !/Image too small to scale|Line cannot be recognized/.test(d.params.entry.text)) errors.push("log: " + d.params.entry.text + " " + (d.params.entry.url || "")); on[d.method]?.(d.params); };
+      if (d.method === "Log.entryAdded" && d.params.entry.level === "error" && !/Image too small to scale|Line cannot be recognized|Estimating resolution as|Detected \d+ diacritics/.test(d.params.entry.text)) errors.push("log: " + d.params.entry.text + " " + (d.params.entry.url || "")); on[d.method]?.(d.params); };
     const send = async (method, params = {}) => { const r = await new Promise((ok) => { const i = ++id; wait.set(i, ok); ws.send(JSON.stringify({ id: i, method, params })); }); if (r.error) throw new Error(method + ": " + r.error.message); return r.result; };
     const js = async (e) => { const r = await send("Runtime.evaluate", { expression: e, awaitPromise: true, returnByValue: true, userGesture: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; };
     await send("Page.enable"); await send("Runtime.enable"); await send("Log.enable");

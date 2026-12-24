@@ -5,6 +5,7 @@ import { newPage, cutPage, lookAgain, fullPage, openPicture, findIn, free } from
 import { cameraScreen, releaseCamera, pickPhotos, usePhoneCamera } from "./camera.js";
 import { cropScreen } from "./crop.js";
 import { needsText, readText, warmUp } from "./ocr.js";
+import { readingReport } from "./report.js";
 import { FORMATS, FIELD_NAMES, usesText, settings, saveSettings, filesFor, invoicesFile, backupFile, canShare, share, download, sendToSystem, isApple } from "./send.js";
 import { parseAmount } from "./fields.js";
 import { encodeRequest, decodeRequest, cleanRequest } from "./request.js";
@@ -158,6 +159,14 @@ async function docScreen(id, opts = {}) {
     pane.replaceChildren(rail, tools); drawTools(); requestAnimationFrame(() => (rail.scrollLeft = (rail.scrollWidth / doc.pages.length) * at));
   }
 
+  const retake = (p) => pickPhotos(true, async (f) => {
+    try {
+      toast(t("Working on it")); const c = await openPicture(f[0]), found = await findIn(c, true), q = found && found.sure ? found.quad : await askCorners(c, found && found.quad, true); if (!q) return;
+      const page = await newPage(c, q, p.filter, f[0]); free(c); doc.pages.splice(doc.pages.indexOf(p), 1, page); if (!doc.fieldsEdited) doc.fields = null;
+      await saveDoc(doc); removePage(p).catch(() => {}); if (!dead) drawText();
+    } catch (e) { fail(e); }
+  });
+
   function drawText() {
     if (needsText(doc)) warmUp(lang);
     const kinds = h("div.chips", { role: "group", "aria-label": t("What is it?") }, Object.entries(KINDS).map(([k, [l]]) => h("button.chip", { type: "button", "aria-pressed": String(doc.kind === k), onclick: async () => { doc.kind = k; doc.kindSet = true; await saveDoc(doc).catch(fail); drawText(); } }, t(l))));
@@ -170,11 +179,26 @@ async function docScreen(id, opts = {}) {
     }
     const facts = doc.kind === "invoice" && h("form.facts", { onsubmit: (e) => e.preventDefault() }, h("p.muted", null, t("Read from the paper. Check before you use it.")),
       Object.entries(FIELD_NAMES).map(([k, l]) => { const num = k === "total" || k === "tax"; return h("label", null, h("span", null, t(l)), h("input", { value: doc.fields?.[k] ?? "", ...(num ? { inputmode: "decimal" } : k === "date" ? { type: "date" } : {}), onchange: (e) => { const v = e.target.value.trim(); doc.fields = { ...(doc.fields || {}), [k]: num ? parseAmount(v) : v }; doc.fieldsEdited = true; saveDoc(doc).catch(fail); } })); }));
-    pane.replaceChildren(kinds, facts || "", ...doc.pages.map((p, i) => h("label.page-text", null, h("span", null, doc.pages.length > 1 ? t("Page {n}", { n: i + 1 }) : t("Text")), p.poor ? h("div.poor", null, h("p", null, t("The writing is not sharp enough to read. Hold the phone still, come closer and use good light.")), button(t(usePhoneCamera() ? "Retake" : "Take it with the phone camera"), () => pickPhotos(true, async (f) => { try { toast(t("Working on it")); const c = await openPicture(f[0]), found = await findIn(c, true), q = found && found.sure ? found.quad : await askCorners(c, found && found.quad, true); if (!q) return; const page = await newPage(c, q, p.filter, f[0]); free(c); doc.pages.splice(doc.pages.indexOf(p), 1, page); if (!doc.fieldsEdited) doc.fields = null; await saveDoc(doc); removePage(p).catch(() => {}); if (!dead) drawText(); } catch (e) { fail(e); } }), ".primary.wide", "camera")) : p.text ? "" : h("p.muted", null, t("No text was found on this page.")), h("textarea", { value: p.text, rows: String(Math.min(16, Math.max(4, p.text.split("\n").length + 1))), spellcheck: "false", onchange: (e) => { p.text = e.target.value; saveDoc(doc).catch(fail); } }))),
+    pane.replaceChildren(kinds, facts || "", ...doc.pages.map((p, i) => h("section.page-read", null,
+      p.poor && h("div.poor", null, h("p", null, t("No printed text could be read on this page. Handwriting mostly cannot be read. If it is print, take the picture again from a little closer.")), button(t(usePhoneCamera() ? "Retake" : "Take it with the phone camera"), () => retake(p), ".primary.wide", "camera")),
+      h("label.page-text", null, h("span", null, doc.pages.length > 1 ? t("Page {n}", { n: i + 1 }) : t("Text")),
+        p.shaky ? h("p.muted", null, t("Some words were hard to read. Check them.")) : p.text || p.poor ? "" : h("p.muted", null, t("No text was found on this page.")),
+        h("textarea", { value: p.text, rows: String(Math.min(16, Math.max(p.poor ? 2 : 4, p.text.split("\n").length + 1))), spellcheck: "false", placeholder: p.poor ? t("You can type the text here yourself.") : "", onchange: (e) => { p.text = e.target.value; if (p.text.trim()) p.poor = false; saveDoc(doc).catch(fail); } })),
+      (p.poor || p.shaky) && p.how && button(t("Share a reading report"), () => reportSheet(p), ".quiet.wide", "send"))),
       settings().hook ? button(t("Send to my system"), () => toSystem(doc), ".quiet.wide", "send") : "");
   }
   draw();
   return { el, stop: () => { dead = true; pics.clear(); if (document.activeElement === name) name.blur(); } };
+}
+
+function reportSheet(page) {
+  let files = null;
+  sheet(t("Reading report"), () => {
+    const note = h("p.muted", { role: "status" }, t("Preparing")), go = button(t(isApple ? "Send or save" : "Send"), async () => { try { if (!canShare(files)) { await download(files); toast(t("Saved.")); } else if (await share(files, t("Reading report"))) closeSheet(); } catch (e) { fail(e); } }, ".primary.wide", "send"); go.disabled = true;
+    // Made ahead of the tap: phones only share files right after a touch.
+    readingReport(page).then((f) => { files = f; note.textContent = (f.reduce((s, x) => s + x.size, 0) / 1e6).toFixed(1) + " MB"; go.disabled = false; }, (e) => { note.textContent = ""; fail(e); });
+    return [h("p", null, t("It holds the photo of this page, the picture the reader saw, what it made of it, and your phone's model and browser. Leave it if the paper is private.")), h("p", null, t("Nothing is sent by itself. You choose who gets it.")), note, go];
+  });
 }
 
 async function toSystem(doc) { toast(t("Preparing")); try { if (doc && needsText(doc)) await readText(doc, lang); toast(await sendToSystem(doc)); } catch (e) { pretty(e); } }
