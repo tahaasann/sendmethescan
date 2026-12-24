@@ -1,0 +1,20 @@
+// Makes the test photos: printed papers lying on a table, seen at an angle.
+import { writeFileSync, existsSync } from "node:fs"; import path from "node:path"; import { execFileSync } from "node:child_process";
+import { browser, OUT } from "./browser.mjs";
+const css = "body{margin:0;overflow:hidden}.t{position:absolute;inset:0;background:repeating-linear-gradient(93deg,#7a5638 0 9px,#83603f 9px 23px,#755236 23px 31px)}.p{position:absolute;background:#fbfaf6;color:#22242c;font:15px/1.5 Arial;box-sizing:border-box;box-shadow:0 6px 14px rgba(0,0,0,.45)}.s{position:absolute;inset:0;background:linear-gradient(100deg,rgba(0,0,0,0) 25%,rgba(10,8,20,.42) 85%)}table{width:100%;border-collapse:collapse;margin:22px 0}td,th{padding:7px 4px;text-align:left;border-bottom:1px solid #999}td:nth-child(n+2),th:nth-child(n+2){text-align:right}.r{text-align:right}h1{font-size:25px;margin:0 0 4px}";
+const invoice = `<h1>GÜNEŞ KIRTASİYE LTD. ŞTİ.</h1>Atatürk Cad. No: 12 Kadıköy / İSTANBUL<br>Vergi Dairesi: Kadıköy VKN: 1234567890<br><br><b>e-ARŞİV FATURA</b><br>Fatura No: GNS2026000000123<br>Fatura Tarihi: 03.12.2026<table><tr><th>Ürün<th>Miktar<th>Birim<th>Tutar<tr><td>A4 kağıt<td>5<td>180,00<td>900,00<tr><td>Dolma kalem<td>2<td>250,00<td>500,00<tr><td>Zımba teli<td>4<td>25,00<td>100,00</table><div class=r>Mal Hizmet Toplam Tutarı: 1.500,00 TL<br>Hesaplanan KDV (%20): 300,00 TL<br><b>Ödenecek Tutar: 1.800,00 TL</b></div><br>Ürünlerimizi seçtiğiniz için teşekkür ederiz. Şikâyet ve önerileriniz için mağazamıza uğrayabilirsiniz.`;
+const letter = `<h1>RENTAL AGREEMENT</h1>This agreement is made on March 14, 2026 between Harbor Homes LLC ("Landlord") and Jordan Avery ("Tenant").<br><br>1. The Tenant will rent the apartment at 88 Dock Street, Unit 4, Portland, Maine, for a period of twelve months.<br><br>2. The monthly rent is due on the first day of each month and is paid by bank transfer.<br><br>3. The Landlord keeps the building in good repair. The Tenant reports any damage without delay.<br><br>4. Either side may end this agreement with sixty days of written notice.<br><br><br><br>_______________________ &nbsp;&nbsp;&nbsp;&nbsp;&nbsp; _______________________<br>Landlord &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; Tenant`;
+const card = `<b style="font-size:19px;color:#1d3f8f">SAMPLE CARD</b><br><br>Name: Jordan Avery<br>No: 0042 1187<br>Valid until: 2031`;
+const scene = (body, w, h, move, pad = 46) => `<!doctype html><meta charset=utf-8><style>${css}</style><div class=t></div><div class=p style="width:${w}px;height:${h}px;left:${(720 - w) / 2}px;top:${(1280 - h) / 2}px;padding:${pad}px;transform:${move}">${body}</div><div class=s></div>`;
+export const photos = { invoice: path.join(OUT, "invoice.jpg"), letter: path.join(OUT, "letter.jpg"), card: path.join(OUT, "card.jpg"), blank: path.join(OUT, "blank.jpg"), video: path.join(OUT, "camera.mjpeg") };
+export async function makeSamples() {
+  if (Object.values(photos).every(existsSync)) return;
+  const b = await browser(), p = await b.page({ w: 720, h: 1280, scale: 2.4, mobile: false });
+  for (const [name, html] of Object.entries({ invoice: scene(invoice, 595, 842, "perspective(1500px) rotateX(20deg) rotateZ(-5deg)"), letter: scene(letter, 612, 792, "perspective(1500px) rotateX(14deg) rotateY(-9deg) rotateZ(6deg)"), card: scene(card, 430, 271, "perspective(1400px) rotateX(16deg) rotateZ(-8deg)", 24), blank: `<!doctype html><style>${css}</style><div class=t></div>` })) {
+    await p.js(`document.open();document.write(${JSON.stringify(html)});document.close()`); await p.sleep(150);
+    writeFileSync(photos[name], Buffer.from((await p.send("Page.captureScreenshot", { format: "jpeg", quality: 90 })).data, "base64"));
+  }
+  await b.close();
+  execFileSync("ffmpeg", ["-v", "error", "-y", "-loop", "1", "-framerate", "10", "-i", photos.invoice, "-t", "1", "-vf", "scale=1080:1920,noise=alls=7:allf=t", "-c:v", "mjpeg", "-q:v", "3", photos.video]);
+}
+if (process.argv[1]?.endsWith("samples.mjs")) { await makeSamples(); console.log(OUT); }

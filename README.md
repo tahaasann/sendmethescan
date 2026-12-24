@@ -1,0 +1,18 @@
+# Send Me The Scan
+
+Scan any paper with a phone, then send it as PDF, JPG, PNG, Word, Excel, CSV, text or JSON. Or send a link and let someone else scan their papers for you, with nothing to install.
+
+A static web app: no server, no build step. Scans stay in the phone's own database (IndexedDB). A request link carries its content after the `#`, which browsers do not send to servers.
+
+- `js/vision.js` finds the page, straightens and cleans it (runs in a worker)
+- `js/ocr.js` + `vendor/tesseract` read text on the phone (Turkish and English)
+- `js/fields.js` picks out invoice facts, `js/pdf.js` and `js/office.js` write the files
+- `js/request.js` makes and reads request links, `js/send.js` shares files and posts to a webhook
+
+Run: any static server, e.g. `python -m http.server 8766`. The camera needs `localhost` or HTTPS.
+
+Test: `node --test test/*.test.mjs`, then `node test/e2e.mjs` (needs Chrome and ffmpeg; `scan`, `request` or `rest` runs one part).
+
+Release: raise `VERSION` in `sw.js`, or installed phones keep the old files.
+
+Third-party parts: Tesseract.js (Apache-2.0), Archivo (OFL-1.1).
