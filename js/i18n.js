@@ -14,7 +14,7 @@ const TR = {
   "All invoices to Excel": "Tüm faturaları Excel yap",
   "Settings": "Ayarlar", "Back": "Geri", "Close": "Kapat", "Done": "Bitti", "Cancel": "Vazgeç", "Delete": "Sil", "Save": "Kaydet", "Copy": "Kopyala", "Copied": "Kopyalandı",
   "Take the picture": "Fotoğrafı çek", "Light": "Işık", "From gallery": "Galeriden", "Phone camera": "Telefon kamerası",
-  "Point at the paper": "Kamerayı kâğıda tut", "Paper found": "Kâğıt bulundu", "Working on it": "Hazırlanıyor", "Come a little closer": "Biraz yaklaş", "Retake": "Yeniden çek", "Back to the list": "Listeye dön",
+  "Point at the paper": "Kamerayı kâğıda tut", "Paper found": "Kâğıt bulundu", "Working on it": "Hazırlanıyor", "Come a little closer": "Biraz yaklaş", "Get the whole sheet in the picture. Its corners and shadows are taken care of.": "Kâğıdın tamamı görünsün yeter. Köşeleri bulur, gölgeleri temizleriz.", "Retake": "Yeniden çek", "Back to the list": "Listeye dön",
   "The writing is not sharp enough to read. Hold the phone still, come closer and use good light.": "Yazılar okunacak kadar net değil. Telefonu sabit tut, biraz yaklaş ve iyi ışıkta çek.", "Take it with the phone camera": "Telefon kamerasıyla çek",
   "The camera did not open.": "Kamera açılmadı.",
   "Allow the camera in your browser settings, or use one of these.": "Tarayıcı ayarlarından kameraya izin ver ya da bunlardan birini kullan.",

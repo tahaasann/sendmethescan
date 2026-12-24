@@ -17,3 +17,12 @@ export async function heldPhotos(list) {
   for (const [name, w, h, o] of list) { const file = path.join(OUT, `el-${name}.jpg`); made.push(file); if (existsSync(file)) continue; const s = handScene({ page, w, h, fill: 0.86, room: "room", thumbs: [["bottom", 0.8]], yaw: 0.12, pitch: 0.15, roll: 0.05, bend: 0.025, light: 0.85, side: 0.25, noise: 7, blur: 3, seed: 3, ...o }); savePicture(file, s.px, w, h, "gblur=sigma=0.7"); }
   return made;
 }
+/**
+ * The same shaded sheet twice: a frame from the browser's live camera (few dots,
+ * a little shake, smeared grain) and a photo from the phone's own camera.
+ */
+export const CAMERAS = { kare: [1080, 1440, "gblur=sigma=1.0,avgblur=sizeX=2:sizeY=1,hqdn3d=3", 9], foto: [2250, 3000, "gblur=sigma=0.8", 6] };
+export async function shadedPhoto(shade, camera) {
+  const { SHADES } = await import("./hand.mjs"), file = path.join(OUT, `golge-${shade}-${camera}.jpg`), [w, h, lens, noise] = CAMERAS[camera], o = { w, h, room: "table", fill: 0.9, thumbs: [], yaw: 0.03, pitch: -0.1, roll: 0.03, bend: 0.004, light: 0.86, side: 0.18, noise, blur: 1, seed: 4, shadows: SHADES[shade] };
+  if (!existsSync(file)) { const s = handScene({ page: await letterPage(), ...o }); savePicture(file, s.px, w, h, lens); writeFileSync(file + ".json", JSON.stringify(s.quad)); } return file;
+}

@@ -48,6 +48,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 .mark { display: flex; align-items: center; gap: 10px; font-size: 18px; }
 .scan-card { position: relative; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; min-height: 208px; padding: 34px 32px 30px; text-align: left; background: var(--canary); color: var(--on-canary); }
 .scan-card strong { font-size: clamp(34px, 10.5vw, 46px); font-stretch: 116%; font-weight: 800; letter-spacing: -0.025em; line-height: 1; }
+.home .from-gallery { margin-top: 12px; }
 .scan-card span { font-size: 16px; max-width: 30ch; }
 .corner { position: absolute; width: 30px; height: 30px; border: solid var(--on-canary); border-width: 5px 0 0 5px; border-radius: 4px 0 0 0; }
 .corner:nth-child(1) { left: 12px; top: 12px; } .corner:nth-child(2) { right: 12px; top: 12px; transform: rotate(90deg); }

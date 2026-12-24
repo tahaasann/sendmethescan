@@ -1,7 +1,7 @@
-// End to end, in a phone-sized Chrome with a fake camera: node test/e2e.mjs [scan|hold|request|rest]
+// End to end, in a phone-sized Chrome with a fake camera: node test/e2e.mjs [scan|hold|phone|request|rest]
 import { writeFileSync } from "node:fs"; import path from "node:path";
 import { browser, serve, ok, failures, sleep, OUT } from "./browser.mjs";
-import { makeSamples, photos } from "./samples.mjs"; import { heldPhotos, LETTER_WORDS } from "./pages.mjs"; import { existsSync } from "node:fs"; import { execFileSync } from "node:child_process";
+import { makeSamples, photos } from "./samples.mjs"; import { heldPhotos, shadedPhoto, LETTER_WORDS } from "./pages.mjs"; import { existsSync } from "node:fs"; import { execFileSync } from "node:child_process";
 
 const only = process.argv[2]; await makeSamples();
 const CAMERA = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", `--use-file-for-fake-video-capture=${photos.video}`];
@@ -60,6 +60,22 @@ async function holding() {
   ok("hata yok", !p.errors.length, p.errors.join(" | ")); await b.close(); site.close();
 }
 
+// An iPhone: no real photos from the browser, so the phone's own camera takes them.
+// The sheet lies on a table in the shade of the phone and the hand.
+async function phone() {
+  const site = await serve(), b = await browser(), shots = [await shadedPhoto("telefon", "foto"), await shadedPhoto("elvetelefon", "foto")];
+  const p = await b.page({ before: SHARE + lang("tr") + "delete window.ImageCapture;window.__cam=0;navigator.mediaDevices.getUserMedia=()=>{window.__cam++;return Promise.reject(new Error('no'))};window.__t=[];window.smtsTrace=(o)=>window.__t.push(o);" }); await p.open(site.url); await p.until("document.querySelector('.scan-card')"); await sleep(200); await p.shot("70-iphone-ana");
+  let t0 = Date.now(); await p.files(".scan-card", [shots[0]]); await p.until("document.querySelector('.rail img')?.naturalWidth", "sonuç"); ok("telefon kamerasıyla tek dokunuşta sonuç", true, Date.now() - t0 + " ms"); await sleep(250); await p.shot("71-iphone-sonuc");
+  await p.files("text=Sayfa ekle", [shots[1]]); await p.until("document.querySelectorAll('.rail img').length===2&&[...document.querySelectorAll('.rail img')].every(i=>i.naturalWidth)", "ikinci sayfa"); ok("ikinci sayfa eklendi", true); await sleep(300); await p.shot("72-iphone-ikinci");
+  ok("tarayıcının kamerası hiç açılmadı", (await p.js("window.__cam")) === 0);
+  // Paper around the print must be white in the picture that gets shown.
+  const grey = await p.js("(async()=>{const out=[];for(const i of document.querySelectorAll('.rail img')){const c=document.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;const x=c.getContext('2d');x.drawImage(i,0,0);const a=Math.round(c.height*.8),d=x.getImageData(c.width*.05,a,c.width*.9,c.height*.15).data;let n=0;for(let k=0;k<d.length;k+=4)if(d[k+1]<238)n++;out.push(n/(d.length/4))}return out})()"); ok("gölge kalmadı", grey.every((v) => v < 0.02), grey.map((v) => "%" + (v * 100).toFixed(2)).join(" ve ") + " gri");
+  await p.files("text=Yeniden çek", [shots[0]]); await p.until("document.querySelectorAll('.rail img').length===2&&[...document.querySelectorAll('.rail img')].every(i=>i.naturalWidth)"); ok("yeniden çekince sayfa sayısı aynı", (await p.js(grabFile())).pages.length === 2);
+  await p.tap("text=Metin ve veri"); t0 = Date.now(); await p.tap("text=Metni oku"); await p.until("document.querySelectorAll('.page-text textarea').length===2", "metin okuma", 60000); const pages = (await p.js(grabFile())).pages.map((g) => LETTER_WORDS.filter((x) => g.text.toLocaleLowerCase("tr").includes(x)).length); ok("gölgeli iki sayfa okundu", pages.every((n) => n >= LETTER_WORDS.length * 0.97), pages.join(" ve ") + " / " + LETTER_WORDS.length + " kelime, " + (Date.now() - t0) + " ms");
+  await p.js("history.back()"); await p.until("document.querySelector('.scan-card')"); await sleep(200); await p.files("text=Galeriden", shots); await p.until("document.querySelectorAll('.rail img').length===2", "galeriden iki fotoğraf"); ok("galeriden iki fotoğraf tek belge oldu", true);
+  console.log("       süreler: " + (await p.js("window.__t.map(o=>JSON.stringify(o)).join('\\n         ')"))); ok("hata yok", !p.errors.length, p.errors.join(" | ").slice(0, 400)); await b.close(); site.close();
+}
+
 async function requesting(site) {
   const b = await browser(CAMERA), a = await b.page({ before: SHARE + lang("en") }); await a.open(site.url);
   await a.tap(".ask-card"); await a.type(".ask input", "Harbor Homes <b>"); await a.tap("text=ID card, front and back"); await a.tap("text=Contract"); await a.type(".add-row input", "Last electricity bill"); await sleep(50); await a.shot("20-iste");
@@ -96,5 +112,5 @@ async function rest(site) {
   const noise = p.errors.filter((e) => !/net::ERR|Failed to load|favicon/.test(e)); ok("hata yok", !noise.length, noise.join(" | ")); await b.close();
 }
 
-for (const [name, run] of Object.entries({ scan: scanning, hold: holding, request: requesting, rest })) if (!only || only === name) { const site = await serve(); try { await run(site); } catch (e) { ok(name, false, e.message.split("\n").slice(0, 4).join(" / ")); } finally { try { site.close(); } catch {} } }
+for (const [name, run] of Object.entries({ scan: scanning, hold: holding, phone, request: requesting, rest })) if (!only || only === name) { const site = await serve(); try { await run(site); } catch (e) { ok(name, false, e.message.split("\n").slice(0, 4).join(" / ")); } finally { try { site.close(); } catch {} } }
 process.exit(failures() ? 1 : 0);

@@ -33,8 +33,8 @@ function luminance(d, w, h) {
 
 // Paper has little colour. On a bright wooden table it hardly differs in
 // brightness, but it does in this map. Measured against its own brightness, so
-// a shadow does not change it.
-const paler = (r, g, b) => { const hi = Math.max(r, g, b); return 255 - Math.min(255, ((hi - Math.min(r, g, b)) * 420) / Math.max(hi, 60)); };
+// a shadow does not change it. Shade looks a little blue, so blue counts for less.
+const paler = (r, g, b) => { const hi = Math.max(r, g, b); return 255 - Math.min(255, ((hi - Math.min(r, g, b)) * (b > r ? 170 : 420)) / Math.max(hi, 60)); };
 function paleness(d, w, h) {
   const o = new Float32Array(w * h);
   for (let i = 0, j = 0; i < o.length; i++, j += 4) o[i] = paler(d[j], d[j + 1], d[j + 2]);
@@ -265,14 +265,17 @@ function patchQuads(lum, pale, w, h) {
 // Judges a shape by its sides alone, with the print already removed: paper just
 // inside, something else just outside. A block of text has paper on both sides
 // and fails, however sharp its outline is.
+const DARK = 0.13, RIM = 0.02;
 function judge(quad, lum, pale, w, h) {
   const at = (m, x, y) => m[clamp(Math.round(y), 0, h - 1) * w + clamp(Math.round(x), 0, w - 1)], L = [], C = [], [a, b, c, d] = quad;
   for (let j = 1; j < 12; j++) for (let i = 1; i < 12; i++) {
     const u = i / 12, v = j / 12, x = (a[0] * (1 - u) + b[0] * u) * (1 - v) + (d[0] * (1 - u) + c[0] * u) * v, y = (a[1] * (1 - u) + b[1] * u) * (1 - v) + (d[1] * (1 - u) + c[1] * u) * v;
     L.push(at(lum, x, y)); C.push(at(pale, x, y));
   }
-  const middle = (l) => Float32Array.from(l).sort()[l.length >> 1], ml = middle(L), mc = middle(C); let even = 0;
-  for (let i = 0; i < L.length; i++) if (Math.abs(L[i] - ml) < 14 + ml * 0.3 && Math.abs(C[i] - mc) < 42) even++;
+  const part = (l, f) => Float32Array.from(l).sort()[Math.floor(l.length * f)], ml = part(L, 0.8), lit = C.filter((_, i) => L[i] > ml * 0.7), mc = part(lit.length > 8 ? lit : C, 0.5); let even = 0;
+  // Part of the sheet may lie in shade: darker, but with the colour of paper.
+  const paper = (l, c, room) => { const dim = clamp((0.85 - l / ml) * 2, 0, 1); return l > ml * 0.2 - room && l < ml * 1.3 + 14 + room && c - mc < 42 + dim * 60 + room && mc - c < 42 + dim * 20 + room; };
+  for (let i = 0; i < L.length; i++) if (paper(L[i], C[i], 0)) even++;
   even /= L.length;
   const sides = [], n = 26;
   for (let q = 0; q < 4; q++) {
@@ -283,7 +286,7 @@ function judge(quad, lum, pale, w, h) {
       for (let o = -3; o <= 3; o++) {
         const ox = x + nx * (o - 3), oy = y + ny * (o - 3), ix = x + nx * (o + 3), iy = y + ny * (o + 3);
         if (ox < 1 || oy < 1 || ox > w - 2 || oy > h - 2) { top = Math.max(top, 0.3); continue; }
-        const il = at(lum, ix, iy), ic = at(pale, ix, iy); if (Math.abs(il - ml) > 16 + ml * 0.34 || Math.abs(ic - mc) > 48) continue;
+        const il = at(lum, ix, iy), ic = at(pale, ix, iy); if (!paper(il, ic, 6)) continue;
         const el = il - at(lum, ox, oy), ec = ic - at(pale, ox, oy), e = clamp((Math.max(Math.abs(el), 0.8 * Math.abs(ec)) - 2.5) / 9, 0, 1) * (1 - Math.abs(o) * 0.05);
         if (e > top) { top = e; tl = el; tc = ec; }
       }
@@ -292,7 +295,12 @@ function judge(quad, lum, pale, w, h) {
     sides.push({ hits: hits / n, dl: dl / n, dc: dc / n });
   }
   const s = sides.map((x) => x.hits).sort((x, y) => x - y), area = Math.abs((a[0] - c[0]) * (b[1] - d[1]) - (b[0] - d[0]) * (a[1] - c[1])) / 2 / (w * h);
-  return { sides, score: ((s[0] + s[1] + s[2] + s[3]) / 4) * (0.45 + 0.3 * s[0] + 0.25 * s[1]) * Math.min(1, even * 1.12) * (0.62 + 0.38 * Math.sqrt(Math.min(1, area))) };
+  // The rim of a shadow is dark outside too, yet still paper by its colour. Such a
+  // side is believed less when there are better ones to choose from.
+  // A dark patch with something brighter around it is most likely the shadow itself.
+  let doubt = 0; for (const x of sides) doubt += x.dl < 0 ? DARK * clamp((90 - Math.abs(x.dc)) / 40, 0, 1) * clamp(-x.dl / 10, 0, 1) : RIM * clamp(1 - Math.abs(x.dc) / 16, 0, 1) * clamp(x.dl / 10, 0, 1);
+  const score = ((s[0] + s[1] + s[2] + s[3]) / 4) * (0.45 + 0.3 * s[0] + 0.25 * s[1]) * Math.min(1, even * 1.12) * (0.62 + 0.38 * Math.sqrt(Math.min(1, area)));
+  return { sides, score, rank: score * (1 - doubt) };
 }
 
 const sane = (q, w, h) => {
@@ -343,7 +351,7 @@ export function lookForPage(rgba, w, h, { fine = false } = {}) {
   const s = shrink(rgba, w, h, fine ? 960 : 480), m = paperMaps(s.data, s.w, s.h, 240), { W, H } = m;
   const [bare, tone] = dropPrint(m.lum, m.pale, W, H), lum = blur(bare, W, H), pale = blur(tone, W, H);
   const list = [...straightQuads(lum, W, H), ...straightQuads(pale, W, H), ...patchQuads(lum, pale, W, H)];
-  let best = null; const weigh = () => { for (const c of list) { if (!sane(c.quad, W, H)) continue; const j = judge(c.quad, lum, pale, W, H); if (!best || j.score > best.score) best = { quad: c.quad, ...j }; } };
+  let best = null; const weigh = () => { for (const c of list) { if (!sane(c.quad, W, H)) continue; const j = judge(c.quad, lum, pale, W, H); if (!best || j.rank > best.rank) best = { quad: c.quad, ...j }; } };
   weigh();
   if (!best || best.score < 0.5) { list.length = 0; list.push(...straightQuads(lum.map((v) => 255 - v), W, H)); weigh(); }
   if (!best) return null;
@@ -353,7 +361,7 @@ export function lookForPage(rgba, w, h, { fine = false } = {}) {
   const all = list.filter((c) => sane(c.quad, W, H));
   for (let round = 0; round < 2; round++) for (let q = 0; q < 4; q++) for (const other of all) {
     const sides = [0, 1, 2, 3].map((i) => line(i === q ? other.quad : best.quad, i)), quad = [0, 1, 2, 3].map((i) => meet(sides[(i + 3) % 4], sides[i])); if (!quad.every(Boolean) || !sane(quad, W, H)) continue;
-    const j = judge(quad, lum, pale, W, H); if (j.score > best.score * 1.01) best = { quad, ...j };
+    const j = judge(quad, lum, pale, W, H); if (j.rank > best.rank * 1.01) best = { quad, ...j };
   }
   const cues = (l, p) => best.sides.map((e) => (Math.abs(e.dl) >= 0.8 * Math.abs(e.dc) ? { map: l, sign: Math.sign(e.dl) || 1 } : { map: p, sign: Math.sign(e.dc) || 1 }));
   // Settle the sides on the small copy first; the wrap of a bent sheet sits a little wide.
@@ -363,7 +371,7 @@ export function lookForPage(rgba, w, h, { fine = false } = {}) {
     const f = shrink(rgba, w, h, 1100), maps = cues(blur(luminance(f.data, f.w, f.h), f.w, f.h, 1), blur(paleness(f.data, f.w, f.h), f.w, f.h, 1));
     quad = refine(maps, f.w, f.h, quad.map(([x, y]) => [x * f.w, y * f.h]), Math.max(4, Math.round((Math.max(f.w, f.h) / 240) * 2))).map(([x, y]) => [x / f.w, y / f.h]);
   }
-  return { quad: quad.map(([x, y]) => [clamp(x, 0, 1), clamp(y, 0, 1)]), score: best.score };
+  return { quad: quad.map(([x, y]) => [clamp(x, 0, 1), clamp(y, 0, 1)]), score: best.rank };
 }
 
 export const SURE = 0.45;
@@ -431,27 +439,63 @@ export function warp(src, w, h, quad, W, H) {
   return out;
 }
 
-// What the bare paper looks like in each part of the page, shadows included.
-function paperLight(d, w, h) {
-  const cell = Math.max(12, Math.round(Math.min(w, h) / 36)), cw = Math.ceil(w / cell), ch = Math.ceil(h / cell);
-  let grid = [new Float32Array(cw * ch), new Float32Array(cw * ch), new Float32Array(cw * ch)];
-  const hist = [new Uint16Array(256), new Uint16Array(256), new Uint16Array(256)], stride = Math.max(1, cell >> 4);
-  for (let cy = 0; cy < ch; cy++) for (let cx = 0; cx < cw; cx++) {
-    let n = 0; hist.forEach((q) => q.fill(0));
-    for (let y = cy * cell; y < Math.min(h, (cy + 1) * cell); y += stride) for (let x = cx * cell; x < Math.min(w, (cx + 1) * cell); x += stride) {
-      const i = (y * w + x) * 4; hist[0][d[i]]++; hist[1][d[i + 1]]++; hist[2][d[i + 2]]++; n++;
-    }
-    for (let c = 0; c < 3; c++) { let v = 255, left = n * 0.12; while (v > 0 && (left -= hist[c][v]) > 0) v--; grid[c][cy * cw + cx] = v; }
+// Largest value within `rad` cells: spans of 2, 4, 8... make up any reach in a few
+// passes. The smallest value is the same thing on a negated map.
+function spread(g, w, h, rad) {
+  const n = 2 * rad + 1, W = w + 2 * rad, line = new Float32Array(W), out = new Float32Array(w * h), tall = new Float32Array(w * (h + 2 * rad));
+  for (let y = 0; y < h; y++) {
+    const o = y * w; for (let x = 0; x < W; x++) line[x] = g[o + (x < rad ? 0 : x >= w + rad ? w - 1 : x - rad)];
+    for (let have = 1; have < n; ) { const s = Math.min(have, n - have); for (let x = 0, e = W - s; x < e; x++) { const v = line[x + s]; if (v > line[x]) line[x] = v; } have += s; }
+    tall.set(line.subarray(0, w), (y + rad) * w);
   }
-  return { cell, cw, ch, grid: grid.map((g) => {
-    const paper = Float32Array.from(g).sort()[Math.floor(g.length * 0.85)], floor = paper * 0.5;
-    const grown = g.map((_, i) => {
-      const cx = i % cw, cy = (i / cw) | 0; let m = 0;
-      for (let y = Math.max(0, cy - 1); y <= Math.min(ch - 1, cy + 1); y++) for (let x = Math.max(0, cx - 1); x <= Math.min(cw - 1, cx + 1); x++) m = Math.max(m, g[y * cw + x]);
-      return Math.max(floor, m);
-    });
-    return blur(grown, cw, ch, 1);
-  }) };
+  for (let y = 0; y < rad; y++) { tall.copyWithin(y * w, rad * w, (rad + 1) * w); tall.copyWithin((h + rad + y) * w, (h + rad - 1) * w, (h + rad) * w); }
+  for (let have = 1; have < n; ) { const s = Math.min(have, n - have), d = s * w; for (let i = 0, e = tall.length - d; i < e; i++) { const v = tall[i + d]; if (v > tall[i]) tall[i] = v; } have += s; }
+  out.set(tall.subarray(0, w * h)); return out;
+}
+const negate = (g) => { for (let i = 0; i < g.length; i++) g[i] = -g[i]; return g; };
+// Grows the bright parts over thin dark ones, then shrinks them back to size.
+const closeGaps = (g, w, h, rad) => negate(spread(negate(spread(g, w, h, rad)), w, h, rad));
+const rank = (a, part) => Float32Array.from(a).sort()[Math.min(a.length - 1, Math.floor(a.length * part))];
+
+/**
+ * The light that falls on the bare paper, everywhere on the page: shadows of the
+ * phone, the hand and the lamp included. Print is lifted out by growing the bright
+ * cells over it and shrinking them back, which leaves the edges of a shadow where
+ * they are. Dividing by this light makes the page look as if it came off a scanner.
+ */
+function paperLight(d, w, h) {
+  const cell = Math.max(4, Math.round(Math.min(w, h) / 460) * 2), half = cell >> 1, cw = Math.ceil(w / cell), ch = Math.ceil(h / cell), n = cw * ch;
+  let grid = [new Float32Array(n), new Float32Array(n), new Float32Array(n)]; const step = Math.max(1, half >> 2);
+  // The brightest quarter of each cell: grain averages out, thin strokes drop out.
+  for (let cy = 0, o = 0; cy < ch; cy++) for (let cx = 0; cx < cw; cx++, o++) {
+    let top = -1;
+    for (let q = 0; q < 4; q++) {
+      const x0 = Math.min(w - 1, cx * cell + (q & 1) * half), y0 = Math.min(h - 1, cy * cell + (q >> 1) * half), x1 = Math.min(w, x0 + half), y1 = Math.min(h, y0 + half); let r = 0, g = 0, b = 0, k = 0;
+      for (let y = y0; y < y1; y += step) for (let x = x0; x < x1; x += step) { const i = (y * w + x) * 4; r += d[i]; g += d[i + 1]; b += d[i + 2]; k++; }
+      const v = (r * 0.3 + g * 0.59 + b * 0.11) / k; if (v > top) { top = v; grid[0][o] = r / k; grid[1][o] = g / k; grid[2][o] = b / k; }
+    }
+  }
+  const rad = Math.max(3, Math.round(Math.min(cw, ch) / 42)); grid = grid.map((g) => closeGaps(g, cw, ch, rad));
+  // Solid print (a black bar, a coloured logo) is not shade. It is either nearly
+  // black or has a colour that shade never has; there the paper around it counts.
+  const [R, G, B] = grid, lum = new Float32Array(n); for (let o = 0; o < n; o++) lum[o] = R[o] * 0.3 + G[o] * 0.59 + B[o] * 0.11 + 1;
+  const paper = rank(lum, 0.9), rg = new Float32Array(n), bg = new Float32Array(n); for (let o = 0; o < n; o++) { rg[o] = (R[o] + 4) / (G[o] + 4); bg[o] = (B[o] + 4) / (G[o] + 4); }
+  const bx = 5, by = 7, tone = []; for (let j = 0; j < by; j++) for (let i = 0; i < bx; i++) { const p = [], q = []; for (let y = Math.floor((j * ch) / by); y < Math.floor(((j + 1) * ch) / by); y += 2) for (let x = Math.floor((i * cw) / bx); x < Math.floor(((i + 1) * cw) / bx); x += 2) { p.push(rg[y * cw + x]); q.push(bg[y * cw + x]); } tone.push(p.length ? [rank(p, 0.5), rank(q, 0.5)] : [1, 1]); }
+  const solid = new Uint8Array(n); let found = 0;
+  for (let y = 0, o = 0; y < ch; y++) for (let x = 0; x < cw; x++, o++) {
+    const [tr, tb] = tone[Math.min(by - 1, ((y * by) / ch) | 0) * bx + Math.min(bx - 1, ((x * bx) / cw) | 0)], q = lum[o] / paper, dark = 1 - Math.min(1, q), r = rg[o] / tr, b = bg[o] / tb;
+    // Shade is a little bluer than lamplight: that much is allowed, the more so the darker it is.
+    if (q < 0.2 || r > 1.12 + dark * 0.35 || b < 0.88 - dark * 0.3 || r < 0.86 - dark * 0.75 || b > 1.14 + dark * 1.1) { solid[o] = 1; found++; }
+  }
+  if (found && found < n * 0.6) { const wide = spread(Float32Array.from(solid), cw, ch, 2); for (let o = 0; o < n; o++) solid[o] = wide[o]; grid = grid.map((g) => fillIn(g, solid, cw, ch)); }
+  return { cell, cw, ch, grid: grid.map((g) => blur(g, cw, ch, 1)) };
+}
+// Fills marked cells from the ones around them, coarse first.
+function fillIn(g, skip, w, h) {
+  const levels = [{ w, h, v: g.map((v, o) => (skip[o] ? 0 : v)), k: Float32Array.from(skip, (s) => (s ? 0 : 1)) }];
+  for (let l = levels[0]; l.w > 2 || l.h > 2; ) { const W = Math.ceil(l.w / 2), H = Math.ceil(l.h / 2), v = new Float32Array(W * H), k = new Float32Array(W * H); for (let y = 0; y < l.h; y++) for (let x = 0; x < l.w; x++) { const o = (y >> 1) * W + (x >> 1), i = y * l.w + x; v[o] += l.v[i]; k[o] += l.k[i]; } for (let o = 0; o < v.length; o++) if (k[o] > 1) { v[o] /= k[o]; k[o] = 1; } levels.push((l = { w: W, h: H, v, k })); }
+  for (let n = levels.length - 2; n >= 0; n--) { const l = levels[n], up = levels[n + 1]; for (let y = 0; y < l.h; y++) for (let x = 0; x < l.w; x++) { const o = y * l.w + x; if (l.k[o] >= 1) continue; const fx = clamp((x + 0.5) / 2 - 0.5, 0, up.w - 1), fy = clamp((y + 0.5) / 2 - 0.5, 0, up.h - 1), x0 = fx | 0, y0 = fy | 0, x1 = Math.min(up.w - 1, x0 + 1), y1 = Math.min(up.h - 1, y0 + 1), a = fx - x0, b = fy - y0, val = (up.v[y0 * up.w + x0] * (1 - a) + up.v[y0 * up.w + x1] * a) * (1 - b) + (up.v[y1 * up.w + x0] * (1 - a) + up.v[y1 * up.w + x1] * a) * b; l.v[o] += val * (1 - l.k[o]); l.k[o] = 1; } }
+  return levels[0].v;
 }
 
 // Brightness against bare paper: 1 is paper, 0 is black. Stored as 0-250.
@@ -478,6 +522,17 @@ function average(a, w, h, rad) {
   return out;
 }
 
+// A curled sheet leaves a sliver of table along its rim. It goes, unless it reaches
+// further in: then it is print that runs off the page, like a coloured header.
+function trimRim(d, w, h) {
+  const white = (i) => d[i] > 232 && d[i + 1] > 232 && d[i + 2] > 232;
+  for (const [len, deep, along, into] of [[w, h, 4, w * 4], [h, w, w * 4, 4]]) for (const far of [false, true]) {
+    const lim = Math.round(deep * 0.014), first = far ? (deep - 1) * into : 0, step = far ? -into : into;
+    for (let k = 0; k < len; k++) { const from = first + k * along; let n = 0; while (n < lim && !(white(from + n * step) && white(from + (n + 1) * step))) n++; if (n < lim) for (let j = 0; j < n; j++) { const i = from + j * step; d[i] = d[i + 1] = d[i + 2] = 255; } }
+  }
+  return d;
+}
+
 /** `clean` whitens the paper and keeps colour, `bw` leaves ink on white. */
 export function applyFilter(d, w, h, mode) {
   if (mode !== "clean" && mode !== "bw") return d;
@@ -491,19 +546,20 @@ export function applyFilter(d, w, h, mode) {
   if (mode === "bw") {
     const mid = black + (186 - black) * 0.66, wide = 17;
     for (let o = 0, i = 0; o < ink.length; o++, i += 4) d[i] = d[i + 1] = d[i + 2] = ((ink[o] + edge(o) - mid + wide) / (2 * wide)) * 255;
-    return d;
+    return trimRim(d, w, h);
   }
   const from = black * 0.72, k = 255 / (178 - from);
   for (let y = 0, o = 0, i = 0; y < h; y++) {
     const fy = clamp((y + 0.5) / cell - 0.5, 0, ch - 1), y0 = fy | 0, ty = fy - y0, p = y0 * cw, q = Math.min(ch - 1, y0 + 1) * cw;
     for (let x = 0; x < w; x++, o++, i += 4) {
       const fx = clamp((x + 0.5) / cell - 0.5, 0, cw - 1), x0 = fx | 0, x1 = Math.min(cw - 1, x0 + 1), tx = fx - x0, wa = (1 - tx) * (1 - ty), wb = tx * (1 - ty), wc = (1 - tx) * ty, we = tx * ty, add = edge(o) - from;
-      d[i] = ((d[i] * 200) / (gr[p + x0] * wa + gr[p + x1] * wb + gr[q + x0] * wc + gr[q + x1] * we) + add) * k;
-      d[i + 1] = ((d[i + 1] * 200) / (gg[p + x0] * wa + gg[p + x1] * wb + gg[q + x0] * wc + gg[q + x1] * we) + add) * k;
-      d[i + 2] = ((d[i + 2] * 200) / (gb[p + x0] * wa + gb[p + x1] * wb + gb[q + x0] * wc + gb[q + x1] * we) + add) * k;
+      let r = ((d[i] * 200) / (gr[p + x0] * wa + gr[p + x1] * wb + gr[q + x0] * wc + gr[q + x1] * we) + add) * k, g = ((d[i + 1] * 200) / (gg[p + x0] * wa + gg[p + x1] * wb + gg[q + x0] * wc + gg[q + x1] * we) + add) * k, b = ((d[i + 2] * 200) / (gb[p + x0] * wa + gb[p + x1] * wb + gb[q + x0] * wc + gb[q + x1] * we) + add) * k;
+      // Lamplight and shade leave a faint tint on ink and paper: only real colour stays.
+      const hue = Math.max(r, g, b) - Math.min(r, g, b); if (hue < 74) { const grey = r * 0.3 + g * 0.59 + b * 0.11, keep = hue < 34 ? 0 : (hue - 34) / 40; r = grey + (r - grey) * keep; g = grey + (g - grey) * keep; b = grey + (b - grey) * keep; }
+      d[i] = r; d[i + 1] = g; d[i + 2] = b;
     }
   }
-  return d;
+  return trimRim(d, w, h);
 }
 
 /**

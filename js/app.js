@@ -2,7 +2,7 @@ import { h, icon, iconButton, button, toast, fail, sheet, closeSheet, confirmDel
 import { t, lang, setLang, pagesText, dateText } from "./i18n.js";
 import { uid, listDocs, getDoc, saveDoc, removeDoc, removePage, readFile } from "./store.js";
 import { newPage, cutPage, lookAgain, fullPage, openPicture, findIn, free } from "./pictures.js";
-import { cameraScreen, releaseCamera, pickPhotos } from "./camera.js";
+import { cameraScreen, releaseCamera, pickPhotos, usePhoneCamera } from "./camera.js";
 import { cropScreen } from "./crop.js";
 import { needsText, readText, warmUp } from "./ocr.js";
 import { FORMATS, FIELD_NAMES, usesText, settings, saveSettings, filesFor, invoicesFile, backupFile, canShare, share, download, sendToSystem, isApple } from "./send.js";
@@ -54,13 +54,14 @@ const lookFor = (kind) => (kind === "picture" || kind === "card" ? "none" : "cle
 const freshDoc = (o = {}) => ({ id: uid(), name: o.name || t("Scan {date}", { date: dateText(Date.now()) }), kind: o.kind || "document", kindSet: !!o.kind, created: Date.now(), updated: 0, pages: [], fields: null });
 
 /* Scanning. One picture, then straight to the result with the camera off. */
-function scan({ doc, name, kind, created, after, instead }) {
+const scan = (job) => (usePhoneCamera() ? pickPhotos(true, (photos) => work(job, photos)) : work(job));
+function work({ doc, name, kind, created, after, instead }, photos) {
   let d = doc;
   return go(() => cameraScreen({
-    title: name || t("Scan a paper"), back,
-    async take(canvas, quad, guess) {
+    title: name || t("Scan a paper"), back, photos,
+    async take(canvas, quad, guess, file) {
       const q = quad || (await askCorners(canvas, guess, true)); if (!q) return false;
-      const page = await newPage(canvas, q, lookFor(kind || d?.kind));
+      const page = await newPage(canvas, q, lookFor(kind || d?.kind), file);
       if (!d) { d = freshDoc({ name, kind }); created?.(d); }
       const at = instead ? d.pages.findIndex((p) => p.id === instead.id) : -1; if (at >= 0) { const [old] = d.pages.splice(at, 1, page); instead = null; await saveDoc(d); removePage(old).catch(() => {}); } else d.pages.push(page);
       if (!d.fieldsEdited) d.fields = null; await saveDoc(d); navigator.storage?.persist?.().catch(() => {});
@@ -93,7 +94,8 @@ async function homeScreen() {
   const search = h("input.search", { type: "search", value: query, placeholder: t("Search names and text"), "aria-label": t("Search names and text"), enterkeyhint: "search", oninput: (e) => { query = e.target.value; fill(); } });
   const el = h("section.screen.home", null,
     h("header.top", null, h("h1.mark", null, h("img", { src: "icons/icon.svg", alt: "", width: "30", height: "30" }), "Send Me The Scan"), iconButton("gear", t("Settings"), () => go(settingsScreen))),
-    h("button.scan-card", { type: "button", onclick: () => { filter = "all"; query = ""; scan({}); } }, h("i.corner"), h("i.corner"), h("i.corner"), h("i.corner"), h("strong", null, t("Scan a paper")), h("span", null, t("Invoices, contracts, ID cards, anything printed."))),
+    h("button.scan-card", { type: "button", onclick: () => { filter = "all"; query = ""; scan({}); } }, h("i.corner"), h("i.corner"), h("i.corner"), h("i.corner"), h("strong", null, t("Scan a paper")), h("span", null, t(usePhoneCamera() ? "Get the whole sheet in the picture. Its corners and shadows are taken care of." : "Invoices, contracts, ID cards, anything printed."))),
+    usePhoneCamera() ? button(t("From gallery"), () => pickPhotos(false, (photos) => { filter = "all"; query = ""; work({}, photos); }), ".quiet.wide.from-gallery", "photo") : "",
     h("button.ask-card", { type: "button", onclick: () => go(requestScreen) }, h("span.ask-text", null, h("strong", null, t("Ask for papers")), h("span", null, t("Send a link. They scan on their own phone, with nothing to install."))), icon("next")),
     installStrip(),
     h("div.papers-head", null, h("h2", null, t("Your papers")), docs.length > 3 && search), docs.length > 0 && chips, list, empty, extra);
@@ -168,7 +170,7 @@ async function docScreen(id, opts = {}) {
     }
     const facts = doc.kind === "invoice" && h("form.facts", { onsubmit: (e) => e.preventDefault() }, h("p.muted", null, t("Read from the paper. Check before you use it.")),
       Object.entries(FIELD_NAMES).map(([k, l]) => { const num = k === "total" || k === "tax"; return h("label", null, h("span", null, t(l)), h("input", { value: doc.fields?.[k] ?? "", ...(num ? { inputmode: "decimal" } : k === "date" ? { type: "date" } : {}), onchange: (e) => { const v = e.target.value.trim(); doc.fields = { ...(doc.fields || {}), [k]: num ? parseAmount(v) : v }; doc.fieldsEdited = true; saveDoc(doc).catch(fail); } })); }));
-    pane.replaceChildren(kinds, facts || "", ...doc.pages.map((p, i) => h("label.page-text", null, h("span", null, doc.pages.length > 1 ? t("Page {n}", { n: i + 1 }) : t("Text")), p.poor ? h("div.poor", null, h("p", null, t("The writing is not sharp enough to read. Hold the phone still, come closer and use good light.")), button(t("Take it with the phone camera"), () => pickPhotos(true, async (f) => { try { toast(t("Working on it")); const c = await openPicture(f[0]), found = await findIn(c, true), q = found && found.sure ? found.quad : await askCorners(c, found && found.quad, true); if (!q) return; const page = await newPage(c, q, p.filter); free(c); doc.pages.splice(doc.pages.indexOf(p), 1, page); if (!doc.fieldsEdited) doc.fields = null; await saveDoc(doc); removePage(p).catch(() => {}); if (!dead) drawText(); } catch (e) { fail(e); } }), ".primary.wide", "camera")) : p.text ? "" : h("p.muted", null, t("No text was found on this page.")), h("textarea", { value: p.text, rows: String(Math.min(16, Math.max(4, p.text.split("\n").length + 1))), spellcheck: "false", onchange: (e) => { p.text = e.target.value; saveDoc(doc).catch(fail); } }))),
+    pane.replaceChildren(kinds, facts || "", ...doc.pages.map((p, i) => h("label.page-text", null, h("span", null, doc.pages.length > 1 ? t("Page {n}", { n: i + 1 }) : t("Text")), p.poor ? h("div.poor", null, h("p", null, t("The writing is not sharp enough to read. Hold the phone still, come closer and use good light.")), button(t(usePhoneCamera() ? "Retake" : "Take it with the phone camera"), () => pickPhotos(true, async (f) => { try { toast(t("Working on it")); const c = await openPicture(f[0]), found = await findIn(c, true), q = found && found.sure ? found.quad : await askCorners(c, found && found.quad, true); if (!q) return; const page = await newPage(c, q, p.filter, f[0]); free(c); doc.pages.splice(doc.pages.indexOf(p), 1, page); if (!doc.fieldsEdited) doc.fields = null; await saveDoc(doc); removePage(p).catch(() => {}); if (!dead) drawText(); } catch (e) { fail(e); } }), ".primary.wide", "camera")) : p.text ? "" : h("p.muted", null, t("No text was found on this page.")), h("textarea", { value: p.text, rows: String(Math.min(16, Math.max(4, p.text.split("\n").length + 1))), spellcheck: "false", onchange: (e) => { p.text = e.target.value; saveDoc(doc).catch(fail); } }))),
       settings().hook ? button(t("Send to my system"), () => toSystem(doc), ".quiet.wide", "send") : "");
   }
   draw();

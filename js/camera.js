@@ -1,4 +1,8 @@
-// The live camera. It is on only while this screen is looking for a paper: the
+// Browsers that offer no real photos (every iPhone) hand out video frames: few
+// dots, smeared grain, too soft to read print from. There the phone's own camera
+// app takes the picture. Elsewhere the live camera below does.
+//
+// The live camera is on only while this screen is looking for a paper: the
 // phone shows a camera sign for as long as a stream exists, even a paused one.
 import { h, icon, iconButton, button, fail } from "./ui.js";
 import { t } from "./i18n.js";
@@ -14,6 +18,9 @@ async function getStream() {
   return (stream = await asking);
 }
 export function releaseCamera() { stream?.getTracks().forEach((k) => k.stop()); stream = null; }
+
+const realPhotos = () => !!(window.ImageCapture && ImageCapture.prototype.takePhoto);
+export const usePhoneCamera = () => !realPhotos() && (navigator.maxTouchPoints || 0) > 1;
 
 const inTime = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error("slow")), ms))]);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -34,11 +41,12 @@ function crispness(c) {
 }
 
 /**
- * take(canvas, quad|null, guess|null) stores one picture and resolves to true,
+ * With `photos` (files) there is nothing to aim at: they are worked on at once.
+ * take(canvas, quad|null, guess|null, file|null) stores one picture and resolves to true,
  * or to false when the person went back. done() follows once all are stored.
  * Returns { el, stop }.
  */
-export function cameraScreen({ take, done, back, title }) {
+export function cameraScreen({ take, done, back, title, photos }) {
   const video = h("video", { muted: true, autoplay: true, playsInline: true, playsinline: "", "aria-hidden": "true" }), lines = h("canvas.found", { "aria-hidden": "true" }), still = h("canvas.still", { hidden: true, "aria-hidden": "true" });
   const hint = h("p.camera-hint", { role: "status" }, t("Point at the paper"));
   const shutter = h("button.shutter", { type: "button", "aria-label": t("Take the picture"), disabled: true, onclick: () => shoot() }, h("span"));
@@ -95,7 +103,7 @@ export function cameraScreen({ take, done, back, title }) {
   // Otherwise the crispest of a few frames is kept, against a shaking hand.
   async function photo() {
     const track = stream.getVideoTracks()[0], w = video.videoWidth, v = video.videoHeight;
-    if (window.ImageCapture && ImageCapture.prototype.takePhoto) try { return await openPicture(await inTime(new ImageCapture(track).takePhoto(), 2500)); } catch {}
+    if (realPhotos()) try { return await openPicture(await inTime(new ImageCapture(track).takePhoto(), 2500)); } catch {}
     let best = null, top = -1; const end = performance.now() + 420, seenAt = [];
     for (let i = 0; i < 5 && (i < 2 || performance.now() < end); i++) { if (i) await wait(45); const c = canvasOf(video, w, v), s = Math.min(w, v) > 300 ? crispness(c) : 0; seenAt.push(Math.round(s / 1e4)); if (s > top) { if (best) free(best); best = c; top = s; } else free(c); }
     trace("kareler", seenAt); return best;
@@ -103,21 +111,21 @@ export function cameraScreen({ take, done, back, title }) {
   async function shoot() {
     if (working || shutter.disabled) return;
     working = true; shutter.disabled = true; clearTimeout(timer); el.classList.remove("flashing"); void el.offsetWidth; el.classList.add("flashing"); navigator.vibrate?.(15);
-    const near = live; try { const c = await photo(); hold(c); off(); await keep([async () => c], near); } catch (e) { working = false; fail(e); if (alive) start(); }
+    const near = live; try { const c = await photo(); hold(c); off(); await keep([[async () => c]], near); } catch (e) { working = false; fail(e); if (alive) start(); }
   }
-  function files(list) { working = true; off(); keep(list.map((f) => () => openPicture(f)), null).catch((e) => { working = false; fail(e); if (alive) start(); }); }
+  function files(list) { working = true; off(); keep(list.map((f) => [() => openPicture(f), f]), null).catch((e) => { working = false; fail(e); if (alive) photos ? back() : start(); }); }
   function hold(c) { const s = canvasOf(c, c.width, c.height, 1000); still.width = s.width; still.height = s.height; still.getContext("2d").drawImage(s, 0, 0); free(s); still.hidden = false; }
   async function keep(list, near) {
     el.classList.remove("no-camera"); trouble.hidden = true; hint.hidden = false; hint.textContent = t("Working on it"); el.classList.add("busy"); let stored = 0;
-    for (const [i, open] of list.entries()) {
+    for (const [i, [open, file]] of list.entries()) {
       if (list.length > 1) hint.textContent = t("Working on it") + ` ${i + 1}/${list.length}`;
       const c = await open(); if (!near) hold(c); const page = await findIn(c, true), sure = page && page.sure ? page.quad : near; trace("cekim", { boy: c.width + "x" + c.height, puan: page && +page.score.toFixed(2), kose: page && page.quad.flat().map((v) => +v.toFixed(3)) });
-      if (await take(c, sure, page && page.quad)) stored++; free(c);
+      if (await take(c, sure, page && page.quad, file)) stored++; free(c);
     }
-    el.classList.remove("busy"); working = false; if (!alive) return; if (stored) done(); else start();
+    el.classList.remove("busy"); working = false; if (!alive) return; if (stored) done(); else if (photos) back(); else start();
   }
-  const wake = () => { if (!alive || working) return; if (document.hidden) { off(); hint.textContent = t("Point at the paper"); } else start(); };
+  const wake = () => { if (!alive || working || photos) return; if (document.hidden) { off(); hint.textContent = t("Point at the paper"); } else start(); };
   document.addEventListener("visibilitychange", wake);
-  start();
+  if (photos) files(photos); else start();
   return { el, stop: () => { document.removeEventListener("visibilitychange", wake); alive = false; off(); } };
 }

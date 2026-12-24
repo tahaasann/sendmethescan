@@ -1,5 +1,5 @@
 // Keeps the app usable without internet. Raise VERSION with every release.
-const VERSION = "v2", SHELL = "smts-shell-" + VERSION, READER = "smts-reader-1";
+const VERSION = "v3", SHELL = "smts-shell-" + VERSION, READER = "smts-reader-1";
 const FILES = ["./", "css/app.css", "js/app.js", "js/ui.js", "js/i18n.js", "js/store.js", "js/trace.js", "js/pictures.js", "js/vision.js", "js/vision-worker.js", "js/camera.js", "js/crop.js", "js/ocr.js", "js/send.js", "js/pdf.js", "js/office.js", "js/fields.js", "js/request.js", "fonts/archivo.woff2", "fonts/archivo-ext.woff2", "icons/icon.svg", "icons/icon-192.png", "manifest.webmanifest"];
 self.addEventListener("install", (e) => e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "reload" }))))));
 self.addEventListener("message", (e) => { if (e.data === "now") self.skipWaiting(); });

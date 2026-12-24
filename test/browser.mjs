@@ -29,7 +29,8 @@ export async function browser(flags = []) {
     ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id) { wait.get(d.id)?.(d); wait.delete(d.id); return; }
       if (d.method === "Runtime.exceptionThrown") errors.push(d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.text);
       if (d.method === "Runtime.consoleAPICalled" && d.params.type === "error") errors.push("console: " + d.params.args.map((a) => a.description || a.value).join(" "));
-      if (d.method === "Log.entryAdded" && d.params.entry.level === "error") errors.push("log: " + d.params.entry.text + " " + (d.params.entry.url || "")); on[d.method]?.(d.params); };
+      // The text reader mutters about specks too small to be letters; that is no error.
+      if (d.method === "Log.entryAdded" && d.params.entry.level === "error" && !/Image too small to scale|Line cannot be recognized/.test(d.params.entry.text)) errors.push("log: " + d.params.entry.text + " " + (d.params.entry.url || "")); on[d.method]?.(d.params); };
     const send = async (method, params = {}) => { const r = await new Promise((ok) => { const i = ++id; wait.set(i, ok); ws.send(JSON.stringify({ id: i, method, params })); }); if (r.error) throw new Error(method + ": " + r.error.message); return r.result; };
     const js = async (e) => { const r = await send("Runtime.evaluate", { expression: e, awaitPromise: true, returnByValue: true, userGesture: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; };
     await send("Page.enable"); await send("Runtime.enable"); await send("Log.enable");

@@ -104,3 +104,21 @@ test("finds sheets held in a hand", async () => {
   for (const [i, o] of holds(30, 23).entries()) { const s = handScene({ ...o, w: 405, h: 720 }), p = findPage(s.px, s.w, s.h, { fine: true }), e = p ? worst(p.quad, s.quad) : 9; if (e > 0.05) miss.push(`#${i} ${o.room} ${e.toFixed(2)}`); }
   assert.ok(miss.length <= 3, miss.join("  "));
 });
+
+// The phone, the hand and the head stand between the lamp and the paper. The rim
+// of their shadow must not pass for the edge of the sheet.
+test("finds sheets lying in shade", async () => {
+  const { handScene, shaded } = await import("./hand.mjs"), miss = [];
+  for (const [i, o] of shaded(36, 7).entries()) { const s = handScene(o), p = findPage(s.px, s.w, s.h, { fine: true }), e = p ? worst(p.quad, s.quad) : 9; if (e > 0.05) miss.push(`#${i} ${o.room}/${o.name} ${e.toFixed(2)}`); }
+  assert.ok(miss.length <= 6, miss.join("  "));
+});
+
+test("shade disappears from the page, print stays", async () => {
+  const { handScene, SHADES } = await import("./hand.mjs");
+  for (const [name, shadows] of Object.entries(SHADES)) for (const mode of ["clean", "bw"]) {
+    const s = handScene({ w: 900, h: 1200, room: "table", fill: 0.9, thumbs: [], pitch: -0.1, light: 0.86, side: 0.18, noise: 6, blur: 1, seed: 4, shadows }), W = 640, H = 905, out = applyFilter(warp(s.px, s.w, s.h, s.quad, W, H), W, H, mode); let grey = 0, all = 0, ink = 0;
+    // The left margin and the foot of the sheet are bare paper.
+    for (let y = 20; y < H - 20; y++) for (let x = 14; x < W - 14; x++) { const v = out[(y * W + x) * 4 + 1]; if (x < W * 0.07 || y > H * 0.93) { all++; if (v < 235) grey++; } else if (v < 110) ink++; }
+    assert.ok(grey / all < 0.012, `${name} ${mode}: ${((grey / all) * 100).toFixed(1)}% of the paper is grey`); assert.ok(ink > W * H * 0.03, `${name} ${mode}: print is gone`);
+  }
+});

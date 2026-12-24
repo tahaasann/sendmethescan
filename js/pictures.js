@@ -33,6 +33,14 @@ export async function openPicture(blob, max = LONGEST) {
 }
 
 const pixels = (c) => c.getContext("2d").getImageData(0, 0, c.width, c.height).data.buffer;
+// Only as many dots as the flat page needs: a phone photo has many times more, and
+// the graphics chip averages them down far quicker than the worker could.
+function dots(c, quad, max) {
+  const { H } = pageSize(quad, c.width, c.height, max), side = (i, j) => Math.hypot((quad[i][0] - quad[j][0]) * c.width, (quad[i][1] - quad[j][1]) * c.height), over = Math.max(side(0, 3), side(1, 2)) / H;
+  if (over < 1.35) return { buf: pixels(c), w: c.width, h: c.height };
+  const k = 1.2 / over, s = document.createElement("canvas"); s.width = Math.round(c.width * k); s.height = Math.round(c.height * k); const x = s.getContext("2d", { willReadFrequently: true }); x.imageSmoothingQuality = "high"; x.drawImage(c, 0, 0, s.width, s.height);
+  const out = { buf: pixels(s), w: s.width, h: s.height }; free(s); return out;
+}
 /** { quad, score, sure } or null. Without `sure` it is only a guess to start from. */
 export async function findIn(canvas, fine) {
   const small = fine ? canvasOf(canvas, canvas.width, canvas.height, 1100) : canvas, buf = pixels(small);
@@ -66,7 +74,7 @@ const keepBase = (page, buf, w, h) => (last = { id: page.id, buf, w, h });
 /** Cuts and straightens the photo again, after new corners. show(view) comes before storing. */
 export async function cutPage(page, show, canvas, upright = false) {
   const src = canvas || (await openPicture(await readFile(page.id + ":src"))), t0 = performance.now(); page.sw = src.width; page.sh = src.height;
-  const buf = pixels(src), r = await ask({ op: "flat", buf, w: src.width, h: src.height, quad: page.quad, filter: page.filter, max: VIEW, base: true, upright }, [buf]);
+  const px = dots(src, page.quad, VIEW), r = await ask({ op: "flat", ...px, quad: page.quad, filter: page.filter, max: VIEW, base: true, upright }, [px.buf]);
   if (!canvas) free(src);
   if (r.up) { page.turn = r.up.turn; page.sure = r.up.sure; }
   forget(page); measure(page); keepBase(page, r.base, r.w, r.h);
@@ -86,15 +94,16 @@ export async function lookAgain(page, show, turnedNow) {
   let ms = 0; await keepView(page, paint(r.buf, w, h, page.turn), (v) => { show?.(v); ms = performance.now() - t0; }); trace("gorunum", { ms: Math.round(ms), kayit: Math.round(performance.now() - t0), isci: r.ms, tur: page.filter });
 }
 
-export async function newPage(canvas, quad, filter) {
-  const page = { id: uid(), quad: quad || WHOLE, filter, turn: 0 }, photo = toBlob(canvas, "image/jpeg", 0.9);
+/** `file` is the photo as it came from the phone; kept as it is, nothing gets lost. */
+export async function newPage(canvas, quad, filter, file) {
+  const page = { id: uid(), quad: quad || WHOLE, filter, turn: 0 }, photo = file && file.size < 9e6 && /jpe?g|png/.test(file.type) ? file.arrayBuffer().then((b) => new Blob([b], { type: file.type })) : toBlob(canvas, "image/jpeg", 0.9);
   await Promise.all([photo.then((b) => saveFiles([[page.id + ":src", b]])), cutPage(page, null, canvas, filter === "clean")]);
   return page;
 }
 
 async function render(page, filter, max) {
-  const src = await openPicture(await readFile(page.id + ":src")), buf = pixels(src), w = src.width, h = src.height; free(src);
-  const r = await ask({ op: "flat", buf, w, h, quad: page.quad, filter, max }, [buf]); return paint(r.buf, r.w, r.h, page.turn);
+  const src = await openPicture(await readFile(page.id + ":src")), px = dots(src, page.quad, max); free(src);
+  const r = await ask({ op: "flat", ...px, quad: page.quad, filter, max }, [px.buf]); return paint(r.buf, r.w, r.h, page.turn);
 }
 /** The page at full size, as a JPEG. */
 export async function fullPage(page) {
