@@ -1,6 +1,6 @@
 // Turns a stored paper into files, and hands them to other apps or systems.
 import { readFile } from "./store.js";
-import { openPicture, toBlob } from "./pictures.js";
+import { openPicture, toBlob, fullPage } from "./pictures.js";
 import { needsText, readText } from "./ocr.js";
 import { makePdf } from "./pdf.js";
 import { makeDocx, makeXlsx, makeCsv, makeZip, rowsFromWords } from "./office.js";
@@ -22,7 +22,7 @@ export async function pageWords(p) { if (!p.read) return []; const b = await rea
 
 export async function pdfOf(doc) {
   const pages = [];
-  for (const p of doc.pages) pages.push({ jpeg: new Uint8Array(await (await readFile(p.id + ":out")).arrayBuffer()), w: p.w, h: p.h, words: await pageWords(p) });
+  for (const p of doc.pages) pages.push({ jpeg: new Uint8Array(await (await fullPage(p)).arrayBuffer()), w: p.w, h: p.h, words: await pageWords(p) });
   return makePdf(pages, { size: settings().size, title: doc.name, card: doc.kind === "card" });
 }
 
@@ -40,7 +40,7 @@ export async function filesFor(doc, format, tell) {
   if (format === "jpg" || format === "png") {
     const out = [];
     for (const [i, p] of doc.pages.entries()) {
-      let b = await readFile(p.id + ":out");
+      let b = await fullPage(p);
       if (format === "png") { const c = await openPicture(b); b = await toBlob(c, "image/png"); c.width = c.height = 1; }
       out.push(file(doc.name + (many ? " " + (i + 1) : ""), format, b));
     }

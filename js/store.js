@@ -20,7 +20,7 @@ export const uid = () => Date.now().toString(36) + Math.random().toString(36).sl
 export const listDocs = async () => (await run(["docs"], "readonly", (d) => d.getAll())).sort((a, b) => b.updated - a.updated);
 export const getDoc = (id) => run(["docs"], "readonly", (d) => d.get(id));
 export const saveDoc = (doc) => { doc.updated = Date.now(); return run(["docs"], "readwrite", (d) => { d.put(JSON.parse(JSON.stringify(doc))); }); };
-const keys = (p) => [p.id + ":src", p.id + ":out", p.id + ":thumb", p.id + ":words"];
+const keys = (p) => [p.id + ":src", p.id + ":base", p.id + ":view", p.id + ":out", p.id + ":thumb", p.id + ":words"];
 export const removeDoc = (doc) => run(["docs", "files"], "readwrite", (d, f) => { d.delete(doc.id); for (const p of doc.pages) for (const k of keys(p)) f.delete(k); });
 export const removePage = (p) => run(["files"], "readwrite", (f) => { for (const k of keys(p)) f.delete(k); });
 // Stored as bytes: older iPhones lose track of stored Blob objects.

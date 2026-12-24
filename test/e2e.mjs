@@ -1,7 +1,7 @@
-// End to end, in a phone-sized Chrome with a fake camera: node test/e2e.mjs [scan|request|rest]
+// End to end, in a phone-sized Chrome with a fake camera: node test/e2e.mjs [scan|hold|request|rest]
 import { writeFileSync } from "node:fs"; import path from "node:path";
 import { browser, serve, ok, failures, sleep, OUT } from "./browser.mjs";
-import { makeSamples, photos } from "./samples.mjs";
+import { makeSamples, photos } from "./samples.mjs"; import { heldPhotos, LETTER_WORDS } from "./pages.mjs"; import { existsSync } from "node:fs"; import { execFileSync } from "node:child_process";
 
 const only = process.argv[2]; await makeSamples();
 const CAMERA = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", `--use-file-for-fake-video-capture=${photos.video}`];
@@ -16,14 +16,15 @@ async function scanning(site) {
   await p.until("document.querySelector('.scan-card')"); await sleep(300); await p.shot("01-ana");
   ok("başlangıçta metin okuyucu indirilmiyor", !site.hits.some((u) => u.includes("vendor")));
   await p.tap(".scan-card"); await p.until("document.querySelector('.camera-hint')?.textContent==='Kâğıt bulundu'", "kâğıt bulundu yazısı"); await sleep(500); await p.shot("02-kamera");
-  await p.tap(".shutter"); await p.until("document.querySelector('.camera-done b')?.textContent==='1'", "ilk sayfa"); await p.tap(".shutter"); await p.until("document.querySelector('.camera-done b')?.textContent==='2'", "ikinci sayfa"); await p.shot("03-iki-sayfa");
-  await p.tap(".camera-done"); await p.until("document.querySelectorAll('.rail img').length===2&&[...document.querySelectorAll('.rail img')].every(i=>i.complete&&i.naturalWidth)", "belge ekranı"); await sleep(200); await p.shot("04-belge");
+  await p.js("window.__stream=document.querySelector('video').srcObject;0"); await p.tap(".shutter"); await sleep(700); await p.shot("03-cekildi"); await p.until("document.querySelector('.rail img')?.naturalWidth", "sonuç hemen ekranda");
+  ok("çekince kamera tamamen kapandı", await p.js("window.__stream.getTracks().every(k=>k.readyState==='ended')&&!document.querySelector('.camera')"));
+  await p.tap("text=Sayfa ekle"); await p.until("document.querySelector('.camera-hint')?.textContent==='Kâğıt bulundu'", "ikinci sayfa için kamera"); await p.tap(".shutter"); await p.until("document.querySelectorAll('.rail img').length===2&&[...document.querySelectorAll('.rail img')].every(i=>i.complete&&i.naturalWidth)", "belge ekranı"); await sleep(200); await p.shot("04-belge");
   await p.tap(".rail figure button"); await p.until("document.querySelector('.zoom')"); await sleep(100); await p.shot("04b-yakin"); await p.tap(".zoom .icon-button"); await p.until("!document.querySelector('.zoom')");
   const d = await p.js(grabFile()), r = d.pages[0].w / d.pages[0].h;
   ok("düzleştirilmiş sayfa A4 oranında", Math.abs(r / (210 / 297) - 1) < 0.01, `${d.pages[0].w}×${d.pages[0].h}`);
   ok("kamera belge ekranında kapalı", await p.js("!document.querySelector('video')"));
-  await p.tap("text=Siyah beyaz"); await p.until("document.querySelector('.looks [aria-pressed=true]').textContent==='Siyah beyaz'&&!document.querySelector('figure.busy')"); await p.shot("05-siyah-beyaz");
-  await p.tap("text=Döndür"); await p.until("(()=>{const i=document.querySelector('.rail img');return i.complete&&i.naturalWidth>i.naturalHeight})()", "döndürme"); for (let i = 0; i < 3; i++) { await p.until("!document.querySelector('figure.busy')"); await p.tap("text=Döndür"); await sleep(80); } await p.until("!document.querySelector('figure.busy')&&(()=>{const i=document.querySelector('.rail img');return i.complete&&i.naturalWidth&&i.naturalWidth<i.naturalHeight})()", "geri döndürme");
+  await p.js("document.querySelector('.rail').scrollLeft=0"); await sleep(250); await p.tap("text=Siyah beyaz"); await p.until("document.querySelector('.looks [aria-pressed=true]').textContent==='Siyah beyaz'&&!document.querySelector('figure.busy')"); await p.shot("05-siyah-beyaz");
+  const wide = (await p.js("document.querySelector('.rail img').naturalWidth>document.querySelector('.rail img').naturalHeight")); ok("sayfa dik duruyor", !wide); await p.tap("text=Döndür"); await p.until("(()=>{const i=document.querySelector('.rail img');return i.complete&&i.naturalWidth>i.naturalHeight})()", "döndürme"); for (let i = 0; i < 3; i++) { await p.until("!document.querySelector('figure.busy')"); await p.tap("text=Döndür"); await sleep(80); } await p.until("!document.querySelector('figure.busy')&&(()=>{const i=document.querySelector('.rail img');return i.complete&&i.naturalWidth&&i.naturalWidth<i.naturalHeight})()", "geri döndürme");
   await p.tap("text=Temiz"); await p.until("document.querySelector('.looks [aria-pressed=true]').textContent==='Temiz'&&!document.querySelector('figure.busy')");
   await p.tap("text=Köşeler"); await p.until("document.querySelector('.crop-dot')"); await sleep(250); await p.shot("06-koseler");
   const c = await p.spot("[aria-label='Sol üst köşe']"); await p.touch("touchStart", c.x, c.y); for (let i = 1; i <= 6; i++) await p.touch("touchMove", c.x + i * 4, c.y + i * 5); await sleep(80); await p.shot("07-buyutec"); await p.touch("touchEnd");
@@ -41,6 +42,24 @@ async function scanning(site) {
   ok("adres hiç değişmedi", (await p.js("location.href")) === site.url); ok("tarayıcıda hata yok", !p.errors.length, p.errors.join(" | ")); await b.close();
 }
 
+// A sheet held up in a room, sideways, by hand: the case that failed on a real iPhone 7.
+async function holding() {
+  const site = await serve(), video = path.join(OUT, "elde.mjpeg"); const [still] = await heldPhotos([["yankagit", 1440, 1440, { upright: 1, ratio: 297 / 210, thumbs: [["bottom", 0.62]] }]]);
+  if (!existsSync(video)) execFileSync("ffmpeg", ["-v", "error", "-y", "-loop", "1", "-framerate", "10", "-i", still, "-t", "1", "-vf", "noise=alls=5:allf=t,format=yuvj420p", "-c:v", "mjpeg", "-q:v", "3", video]);
+  const b = await browser([...CAMERA.slice(0, 2), "--use-file-for-fake-video-capture=" + video]), p = await b.page({ before: SHARE + lang("tr") + "window.__t=[];window.smtsTrace=(o)=>window.__t.push(o);" }); await p.open(site.url);
+  await p.tap(".scan-card"); await p.until("document.querySelector('.camera-hint')?.textContent==='Kâğıt bulundu'", "eldeki kâğıt bulundu"); ok("elde tutulan kâğıt bulundu", true); await sleep(400); await p.shot("40-elde"); const t0 = Date.now(); await p.tap(".shutter"); await p.until("document.querySelector('.rail img')?.naturalWidth"); ok("sonuç ekranda", true, Date.now() - t0 + " ms"); await sleep(200); await p.shot("41-elde-sonuc");
+  const d = await p.js(grabFile()); ok("yan duran yazı kendiliğinden düzeldi", d.pages[0].turn === 3 && d.pages[0].h > d.pages[0].w, "çeyrek dönüş " + d.pages[0].turn);
+  for (const name of ["Siyah beyaz", "Orijinal", "Temiz"]) { const t = Date.now(); await p.js("window.__old=document.querySelector('.rail img').src;0"); await p.tap("text=" + name); await p.until("document.querySelector('.rail img').src!==window.__old&&!document.querySelector('figure.busy')"); console.log("       görünüm " + name + ": " + (Date.now() - t) + " ms"); }
+  await p.tap("text=Metin ve veri"); await p.tap("text=Metni oku"); await p.until("document.querySelector('.page-text textarea')", "metin okuma", 60000); const text = (await p.js(grabFile())).pages[0].text.toLocaleLowerCase("tr"), hit = LETTER_WORDS.filter((x) => text.includes(x)).length; ok("elde ve yan tutulan mektup okundu", hit / LETTER_WORDS.length > 0.95, hit + "/" + LETTER_WORDS.length + " kelime");
+  // Pages stored by the first release have only the photo, the full page and a thumbnail, and no idea which way is up.
+  await p.js("(async()=>{const S=await import('./js/store.js'),P=await import('./js/pictures.js');const [d]=await S.listDocs(),g=d.pages[0];await P.fullPage(g);const db=await new Promise(r=>{const q=indexedDB.open('sendmethescan',1);q.onsuccess=()=>r(q.result)});await new Promise(r=>{const t=db.transaction('files','readwrite');for(const k of [':view',':base'])t.objectStore('files').delete(g.id+k);t.oncomplete=r});db.close();for(const k of ['sw','sh','sure','poor','outFor','read'])delete g[k];g.turn=0;g.text=null;await S.saveDoc(d)})()");
+  await p.send("Page.reload"); await p.tap(".paper"); await p.until("document.querySelector('.rail img')?.naturalWidth", "ilk sürümün belgesi"); await p.tap("text=Metin ve veri"); await p.tap("text=Metni oku"); await p.until("document.querySelector('.page-text textarea')", "eski belge okuma", 60000); const old = (await p.js(grabFile())).pages[0]; ok("ilk sürümde yan taranan belge okununca düzeldi", old.turn === 3 && old.text.length > 800, `dönüş ${old.turn}, ${old.text.length} harf`);
+  await p.send("Emulation.setDeviceMetricsOverride", { width: 667, height: 331, deviceScaleFactor: 2, mobile: true }); await p.tap("text=Sayfalar"); await sleep(400); await p.shot("42-yatay-belge"); ok("yatayda taşma yok", await p.js("document.documentElement.scrollWidth<=667"));
+  await p.tap("text=Köşeler"); await p.until("document.querySelector('.crop-dot')"); await sleep(300); await p.shot("43-yatay-kose"); ok("yatayda köşe ekranı kullanılabilir", (await p.js("document.querySelector('.crop-stage').clientHeight")) > 240, await p.js("document.querySelector('.crop-stage').clientHeight") + " px"); await p.js("history.back()"); await sleep(200); await p.tap("text=Sayfa ekle"); await p.until("document.querySelector('.shutter:not(:disabled)')"); await sleep(900); await p.shot("44-yatay-kamera");
+  console.log("       süreler: " + (await p.js("window.__t.map(o=>JSON.stringify(o)).join('\\n         ')")));
+  ok("hata yok", !p.errors.length, p.errors.join(" | ")); await b.close(); site.close();
+}
+
 async function requesting(site) {
   const b = await browser(CAMERA), a = await b.page({ before: SHARE + lang("en") }); await a.open(site.url);
   await a.tap(".ask-card"); await a.type(".ask input", "Harbor Homes <b>"); await a.tap("text=ID card, front and back"); await a.tap("text=Contract"); await a.type(".add-row input", "Last electricity bill"); await sleep(50); await a.shot("20-iste");
@@ -48,8 +67,8 @@ async function requesting(site) {
   await a.tap("text=Send the link"); ok("link paylaşıldı", (await a.js("window.__shared[0].url")) === link);
   const c = await b.page({ before: SHARE + lang("en") }); await c.open(link); await c.until("document.querySelector('.form li')"); await sleep(200); await c.shot("22-musteri");
   ok("isim düz yazı olarak görünüyor", (await c.js("document.querySelector('.form h1').textContent")).startsWith("Harbor Homes <b> asks") && !(await c.js("!!document.querySelector('.form h1 b')"))); ok("üç belge listede", (await c.js("document.querySelectorAll('.form li').length")) === 3);
-  await c.tap(".form li:nth-child(1) button"); await c.until("document.querySelector('.camera')"); await c.files("text=From gallery", [photos.card]); await c.until("document.querySelector('.camera-done b')?.textContent==='1'", "kart eklendi"); await c.tap(".camera-done"); await c.until("document.querySelectorAll('.form li.got').length===1", "liste işaretlendi");
-  await c.tap(".form li:nth-child(2) button"); await c.until("document.querySelector('.camera')"); await c.files("text=From gallery", [photos.letter]); await c.until("document.querySelector('.camera-done b')?.textContent==='1'"); await c.tap(".camera-done"); await c.until("document.querySelectorAll('.form li.got').length===2"); await sleep(300); await c.shot("23-iki-belge");
+  await c.tap(".form li:nth-child(1) button"); await c.until("document.querySelector('.camera')"); await c.files("text=From gallery", [photos.card]); await c.until("document.querySelector('.screen.doc')", "kart eklendi"); await c.tap("text=Back to the list"); await c.until("document.querySelectorAll('.form li.got').length===1", "liste işaretlendi");
+  await c.tap(".form li:nth-child(2) button"); await c.until("document.querySelector('.camera')"); await c.files("text=From gallery", [photos.letter]); await c.until("document.querySelector('.screen.doc')"); await c.tap("text=Back to the list"); await c.until("document.querySelectorAll('.form li.got').length===2"); await sleep(300); await c.shot("23-iki-belge");
   await c.send("Page.reload"); await c.until("document.querySelectorAll('.form li.got').length===2", "yenileyince ilerleme durur"); ok("yenileyince ilerleme duruyor", true);
   await c.tap("text=Send 2 of 3 papers"); await c.until("window.__shared.length===1"); const f = (await c.js("window.__shared"))[0].files; ok("iki ayrı PDF paylaşıldı", f.length === 2 && f.every((x) => x.type === "application/pdf"), f.map((x) => x.name).join(", "));
   await c.tap("text=Delete them from this phone"); await c.tap(".sheet .danger"); await c.until("document.querySelectorAll('.form li.got').length===0", "silindi"); ok("müşteri telefonundan silindi", (await c.js("import('./js/store.js').then(s=>s.listDocs()).then(d=>d.filter(x=>/ID card|Contract/.test(x.name)).length)")) === 0);
@@ -58,9 +77,9 @@ async function requesting(site) {
 
 async function rest(site) {
   const b = await browser([]), p = await b.page({ w: 320, h: 568, dark: true, before: SHARE + lang("tr") }); await p.open(site.url);
-  await p.tap(".scan-card"); await p.until("!document.querySelector('.camera-trouble').hidden", "kamerasız durum"); await p.shot("30-kamera-yok"); ok("kamera yokken çekim düğmesi kapalı", await p.js("document.querySelector('.shutter').disabled"));
-  await p.files("text=Fotoğraf seç", [photos.blank]); await p.until("document.querySelector('.crop')", "köşe ekranı açılır"); await sleep(200); await p.shot("31-kenar-yok"); await p.tap("text=Bu köşeleri kullan"); await p.until("document.querySelector('.camera-done b')?.textContent==='1'");
-  await p.files("text=Fotoğraf seç", [photos.letter]); await p.until("document.querySelector('.camera-done b')?.textContent==='2'"); await p.tap(".camera-done"); await p.until("document.querySelectorAll('.rail img').length===2"); await sleep(300); await p.shot("32-dar-karanlik");
+  await p.tap(".scan-card"); await p.until("!document.querySelector('.camera-trouble').hidden", "kamerasız durum"); await p.shot("30-kamera-yok"); ok("kamera yokken çekim düğmesi gizli", await p.js("getComputedStyle(document.querySelector('.shutter')).visibility==='hidden'"));
+  await p.files("text=Fotoğraf seç", [photos.blank]); await p.until("document.querySelector('.crop')", "köşe ekranı açılır"); await sleep(200); await p.shot("31-kenar-yok"); await p.tap("text=Bu köşeleri kullan"); await p.until("document.querySelector('.rail img')?.naturalWidth");
+  await p.tap("text=Sayfa ekle"); await p.until("!document.querySelector('.camera-trouble')?.hidden"); await p.files("text=Fotoğraf seç", [photos.letter]); await p.until("document.querySelectorAll('.rail img').length===2&&[...document.querySelectorAll('.rail img')].every(i=>i.naturalWidth)"); await sleep(300); await p.shot("32-dar-karanlik");
   await p.js("document.querySelector('.rail').scrollLeft=9999"); await sleep(200); await p.tap("text=Öne al"); await sleep(300); const order = await p.js(grabFile()); ok("sayfa sırası değişti", order.pages.length === 2 && order.pages[0].w / order.pages[0].h < 0.8 && Math.abs(order.pages[0].w / order.pages[0].h - 8.5 / 11) < 0.01, order.pages.map((x) => x.w + "×" + x.h).join(" "));
   await p.js("document.querySelector('.rail').scrollLeft=9999"); await sleep(200); await p.tap("text=Sil"); await p.tap(".sheet .danger"); await p.until("document.querySelectorAll('.rail img').length===1"); ok("sayfa silindi", true);
   const wide = async (n) => ok("320 px'te taşma yok: " + n, await p.js("document.documentElement.scrollWidth<=320"), await p.js("document.documentElement.scrollWidth")); await wide("belge"); await p.tap("text=Metin ve veri"); await wide("metin"); await p.tap("[aria-label='Geri']"); await p.until("document.querySelector('.home')"); await wide("ana"); await p.shot("33-ana-karanlik");
@@ -77,5 +96,5 @@ async function rest(site) {
   const noise = p.errors.filter((e) => !/net::ERR|Failed to load|favicon/.test(e)); ok("hata yok", !noise.length, noise.join(" | ")); await b.close();
 }
 
-for (const [name, run] of Object.entries({ scan: scanning, request: requesting, rest })) if (!only || only === name) { const site = await serve(); try { await run(site); } catch (e) { ok(name, false, e.message.split("\n").slice(0, 4).join(" / ")); } finally { try { site.close(); } catch {} } }
+for (const [name, run] of Object.entries({ scan: scanning, hold: holding, request: requesting, rest })) if (!only || only === name) { const site = await serve(); try { await run(site); } catch (e) { ok(name, false, e.message.split("\n").slice(0, 4).join(" / ")); } finally { try { site.close(); } catch {} } }
 process.exit(failures() ? 1 : 0);

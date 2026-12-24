@@ -96,3 +96,11 @@ test("straightens and whitens a shaded page", () => {
     assert.ok(ink / (W * H) > 0.05, `${mode} lost the print: ${ink / (W * H)}`);
   }
 });
+
+// Paper in a hand: curled, fingers over the edge, a cluttered room behind it.
+// A full page of print must not be taken for the sheet itself.
+test("finds sheets held in a hand", async () => {
+  const { handScene, holds } = await import("./hand.mjs"), miss = [];
+  for (const [i, o] of holds(30, 23).entries()) { const s = handScene({ ...o, w: 405, h: 720 }), p = findPage(s.px, s.w, s.h, { fine: true }), e = p ? worst(p.quad, s.quad) : 9; if (e > 0.05) miss.push(`#${i} ${o.room} ${e.toFixed(2)}`); }
+  assert.ok(miss.length <= 3, miss.join("  "));
+});

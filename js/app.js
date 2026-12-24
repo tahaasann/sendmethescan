@@ -1,10 +1,10 @@
 import { h, icon, iconButton, button, toast, fail, sheet, closeSheet, confirmDelete, copy } from "./ui.js";
 import { t, lang, setLang, pagesText, dateText } from "./i18n.js";
 import { uid, listDocs, getDoc, saveDoc, removeDoc, removePage, readFile } from "./store.js";
-import { newPage, renderPage, openPicture } from "./pictures.js";
-import { cameraScreen, releaseCamera } from "./camera.js";
+import { newPage, cutPage, lookAgain, fullPage, openPicture, findIn, free } from "./pictures.js";
+import { cameraScreen, releaseCamera, pickPhotos } from "./camera.js";
 import { cropScreen } from "./crop.js";
-import { needsText, readText } from "./ocr.js";
+import { needsText, readText, warmUp } from "./ocr.js";
 import { FORMATS, FIELD_NAMES, usesText, settings, saveSettings, filesFor, invoicesFile, backupFile, canShare, share, download, sendToSystem, isApple } from "./send.js";
 import { parseAmount } from "./fields.js";
 import { encodeRequest, decodeRequest, cleanRequest } from "./request.js";
@@ -43,30 +43,31 @@ addEventListener("popstate", () => {
 
 const urls = () => { const made = []; return { async get(key) { const b = await readFile(key); if (!b) return ""; const u = URL.createObjectURL(b); made.push(u); return u; }, clear: () => made.splice(0).forEach((u) => URL.revokeObjectURL(u)) }; };
 const askCorners = (canvas, quad, missed) => over((done) => cropScreen({ canvas, quad, missed, back: () => done(null), use: (q) => done(q) }));
-const zoom = (src, alt) => over((done) => {
-  const img = h("img", { src, alt }), el = h("section.zoom", { tabindex: "-1", "aria-label": alt }, img, iconButton("close", t("Close"), () => done(null)));
-  requestAnimationFrame(() => el.focus()); el.addEventListener("keydown", (e) => e.key === "Escape" && done(null)); return { el };
+// Shows what is there at once and swaps in the full-size page when it is ready.
+const zoom = (src, alt, page) => over((done) => {
+  let url = ""; const img = h("img", { src, alt }), el = h("section.zoom", { tabindex: "-1", "aria-label": alt }, img, iconButton("close", t("Close"), () => done(null)));
+  requestAnimationFrame(() => el.focus()); el.addEventListener("keydown", (e) => e.key === "Escape" && done(null));
+  fullPage(page).then((b) => { if (!el.isConnected) return; url = URL.createObjectURL(b); const big = new Image(); big.src = url; return big.decode().then(() => { img.src = url; }); }).catch(() => {});
+  return { el, stop: () => url && setTimeout(() => URL.revokeObjectURL(url), 500) };
 });
 const lookFor = (kind) => (kind === "picture" || kind === "card" ? "none" : "clean");
 const freshDoc = (o = {}) => ({ id: uid(), name: o.name || t("Scan {date}", { date: dateText(Date.now()) }), kind: o.kind || "document", kindSet: !!o.kind, created: Date.now(), updated: 0, pages: [], fields: null });
 
-/* Scanning */
-function scan({ doc, name, kind, created, after }) {
-  const pics = urls(); let d = doc;
-  return go(() => {
-    const cam = cameraScreen({
-      title: name || t("Scan a paper"), back,
-      async take(canvas, quad) {
-        const q = quad || (await askCorners(canvas, null, true)); if (!q) return null;
-        const page = await newPage(canvas, q, lookFor(kind || d?.kind));
-        if (!d) { d = freshDoc({ name, kind }); created?.(d); }
-        d.pages.push(page); if (!d.fieldsEdited) d.fields = null; await saveDoc(d); navigator.storage?.persist?.().catch(() => {});
-        return { thumb: await pics.get(page.id + ":thumb") };
-      },
-      done: () => (after ? after(d) : swap(() => docScreen(d.id))),
-    });
-    return { el: cam.el, stop: () => { cam.stop(); pics.clear(); } };
-  });
+/* Scanning. One picture, then straight to the result with the camera off. */
+function scan({ doc, name, kind, created, after, instead }) {
+  let d = doc;
+  return go(() => cameraScreen({
+    title: name || t("Scan a paper"), back,
+    async take(canvas, quad, guess) {
+      const q = quad || (await askCorners(canvas, guess, true)); if (!q) return false;
+      const page = await newPage(canvas, q, lookFor(kind || d?.kind));
+      if (!d) { d = freshDoc({ name, kind }); created?.(d); }
+      const at = instead ? d.pages.findIndex((p) => p.id === instead.id) : -1; if (at >= 0) { const [old] = d.pages.splice(at, 1, page); instead = null; await saveDoc(d); removePage(old).catch(() => {}); } else d.pages.push(page);
+      if (!d.fieldsEdited) d.fields = null; await saveDoc(d); navigator.storage?.persist?.().catch(() => {});
+      return true;
+    },
+    done: () => (after ? after(d) : swap(() => docScreen(d.id))),
+  }));
 }
 
 /* Home */
@@ -115,33 +116,39 @@ async function give(files, title) {
 }
 
 /* One paper */
-async function docScreen(id) {
+async function docScreen(id, opts = {}) {
   const doc = await getDoc(id); if (!doc) { queueMicrotask(back); return { el: h("section.screen") }; }
-  const pics = urls(); let at = 0, tab = "pages", dead = false;
+  const pics = urls(); let at = opts.at || 0, tab = "pages", dead = false; const shot = async (p) => (await pics.get(p.id + ":view")) || pics.get(p.id + ":out");
+  const more = () => scan({ doc, name: doc.name, after: () => { opts.at = doc.pages.length - 1; back(); } }), again = () => scan({ doc, name: doc.name, instead: doc.pages[at], after: () => { opts.at = at; back(); } });
   const pane = h("div.pane");
   const name = h("input.doc-name", { value: doc.name, "aria-label": t("Name"), maxlength: "80", enterkeyhint: "done", onkeydown: (e) => e.key === "Enter" && e.target.blur(), onchange: (e) => { doc.name = e.target.value.trim() || doc.name; e.target.value = doc.name; saveDoc(doc).catch(fail); } });
   const tabs = h("div.tabs", { role: "tablist" }, [["pages", "Pages"], ["text", "Text and data"]].map(([k, l]) => h("button", { type: "button", role: "tab", "data-tab": k, onclick: () => { tab = k; draw(); } }, t(l))));
   const el = h("section.screen.doc", { "aria-label": doc.name }, h("header.bar", null, iconButton("back", t("Back"), back), name, iconButton("bin", t("Delete this paper"), () => confirmDelete(t("Delete “{name}”?", { name: doc.name }), t("It will be removed from this phone. This cannot be undone."), async () => { await removeDoc(doc).catch(fail); back(); }))),
-    tabs, pane, h("footer.dock", null, h("div.row", null, button(t("Add page"), () => scan({ doc, name: doc.name, after: () => back() }), ".quiet", "plus"), button(t("Send"), () => sendSheet(doc), ".primary", "send"))));
+    tabs, pane, h("footer.dock", null, h("div.row", null, button(t("Add page"), more, ".quiet", "plus"), opts.form ? button(t("Back to the list"), back, ".primary", "check") : button(t("Send"), () => sendSheet(doc), ".primary", "send"))));
 
-  function draw() { for (const b of tabs.children) { const on = b.dataset.tab === tab; b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1; } tab === "pages" ? drawPages() : drawText(); }
+  function draw() { for (const b of tabs.children) { const on = b.dataset.tab === tab; b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1; } pane.className = "pane " + tab; tab === "pages" ? drawPages() : drawText(); }
   tabs.addEventListener("keydown", (e) => { if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return; tab = tab === "pages" ? "text" : "pages"; draw(); tabs.querySelector("[aria-selected=true]").focus(); });
 
   function drawPages() {
     at = Math.min(at, doc.pages.length - 1);
     const rail = h("div.rail", { tabindex: "0", role: "group", "aria-label": t("Pages") }), tools = h("div.tools");
-    const figures = doc.pages.map((p, i) => { const img = h("img", { alt: t("Page {n}", { n: i + 1 }) }); pics.get(p.id + ":out").then((u) => (img.src = u)); return h("figure", null, h("button", { type: "button", "aria-label": t("Look closer"), onclick: () => img.src && zoom(img.src, img.alt) }, img), doc.pages.length > 1 && h("figcaption", null, `${i + 1} / ${doc.pages.length}`)); });
+    const figures = doc.pages.map((p, i) => { const img = h("img", { alt: t("Page {n}", { n: i + 1 }) }); shot(p).then((u) => (img.src = u)); return h("figure", null, h("button", { type: "button", "aria-label": t("Look closer"), onclick: () => img.src && zoom(img.src, img.alt, p) }, img), doc.pages.length > 1 && h("figcaption", null, `${i + 1} / ${doc.pages.length}`)); });
     rail.append(...figures);
-    const change = async (work) => { const f = figures[at], p = doc.pages[at]; if (f.classList.contains("busy")) return; f.classList.add("busy"); try { await work(p); if (!doc.fieldsEdited) doc.fields = null; await saveDoc(doc); if (dead) return; const u = await pics.get(p.id + ":out"); f.querySelector("img").src = u; drawTools(); } catch (e) { fail(e); } f.classList.remove("busy"); };
+    // The newest wish wins: tapping through the looks never queues up work.
+    let wish = 0, line = Promise.resolve();
+    const change = (p, work, words) => {
+      const mine = ++wish, f = figures[doc.pages.indexOf(p)]; drawTools(); f.classList.add("busy");
+      line = line.then(async () => { if (mine !== wish) return; await work(p, (view) => { if (dead) return; const u = URL.createObjectURL(view), img = f.querySelector("img"), old = img.src; img.src = u; f.classList.remove("busy"); setTimeout(() => URL.revokeObjectURL(old), 1000); }); if (words && !doc.fieldsEdited) doc.fields = null; await saveDoc(doc); }).catch(fail).finally(() => { if (mine === wish) f.classList.remove("busy"); });
+    };
     const shift = async (d) => { const [p] = doc.pages.splice(at, 1); at += d; doc.pages.splice(at, 0, p); await saveDoc(doc).catch(fail); drawPages(); };
     const tool = (ic, label, fn, off) => h("button.tool", { type: "button", onclick: fn, disabled: !!off }, icon(ic), h("span", null, t(label)));
     function drawTools() {
       const p = doc.pages[at];
       tools.replaceChildren(
-        h("div.looks", { role: "group", "aria-label": t("Look") }, [["clean", "Clean"], ["bw", "Black and white"], ["none", "Original"]].map(([k, l]) => h("button", { type: "button", "aria-pressed": String(p.filter === k), onclick: () => p.filter !== k && change((q) => { q.filter = k; return renderPage(q); }) }, t(l)))),
+        h("div.looks", { role: "group", "aria-label": t("Look") }, [["clean", "Clean"], ["bw", "Black and white"], ["none", "Original"]].map(([k, l]) => h("button", { type: "button", "aria-pressed": String(p.filter === k), onclick: () => { if (p.filter === k) return; p.filter = k; change(p, lookAgain); } }, t(l)))),
         h("div.tool-row", null,
-          tool("crop", "Corners", async () => { try { const c = await openPicture(await readFile(p.id + ":src")), q = await askCorners(c, p.quad); c.width = c.height = 1; if (q) change((x) => { x.quad = q; return renderPage(x); }); } catch (e) { fail(e); } }),
-          tool("turn", "Turn", () => change((q) => { q.turn = (q.turn + 1) % 4; return renderPage(q); })),
+          tool("crop", "Corners", async () => { try { const c = await openPicture(await readFile(p.id + ":src")), q = await askCorners(c, p.quad); if (!q) return free(c); p.quad = q; change(p, (x, show) => cutPage(x, show, c).finally(() => free(c)), true); } catch (e) { fail(e); } }),
+          tool("turn", "Turn", () => { p.turn = (p.turn + 1) % 4; p.sure = true; change(p, (x, show) => lookAgain(x, show, true), true); }), tool("camera", "Retake", again),
           doc.pages.length > 1 && tool("left", "Earlier", () => shift(-1), at === 0), doc.pages.length > 1 && tool("right", "Later", () => shift(1), at === doc.pages.length - 1),
           doc.pages.length > 1 && tool("bin", "Delete", () => confirmDelete(t("Delete this page?"), t("It will be removed from this phone. This cannot be undone."), async () => { const [gone] = doc.pages.splice(at, 1); if (!doc.fieldsEdited) doc.fields = null; await saveDoc(doc).then(() => removePage(gone)).catch(fail); drawPages(); }))));
     }
@@ -150,17 +157,18 @@ async function docScreen(id) {
   }
 
   function drawText() {
+    if (needsText(doc)) warmUp(lang);
     const kinds = h("div.chips", { role: "group", "aria-label": t("What is it?") }, Object.entries(KINDS).map(([k, [l]]) => h("button.chip", { type: "button", "aria-pressed": String(doc.kind === k), onclick: async () => { doc.kind = k; doc.kindSet = true; await saveDoc(doc).catch(fail); drawText(); } }, t(l))));
     if (needsText(doc)) {
       const go = button(t("Read the text"), async () => {
         go.disabled = true; const label = go.querySelector("span");
         try { await readText(doc, lang, (v) => (label.textContent = t("Reading {n}%", { n: Math.round(v * 100) }))); if (!dead && tab === "text") drawText(); } catch (e) { pretty(e); go.disabled = false; label.textContent = t("Read the text"); }
       }, ".primary.wide");
-      pane.replaceChildren(kinds, h("div.read-box", null, go, h("p.muted", null, t("The text is read on this phone and is not uploaded. The first time, about 7 MB is downloaded.")))); return;
+      pane.replaceChildren(kinds, h("div.read-box", null, go, h("p.muted", null, t("The text is read on this phone and is not uploaded. The first time, about 6 MB is downloaded.")))); return;
     }
     const facts = doc.kind === "invoice" && h("form.facts", { onsubmit: (e) => e.preventDefault() }, h("p.muted", null, t("Read from the paper. Check before you use it.")),
       Object.entries(FIELD_NAMES).map(([k, l]) => { const num = k === "total" || k === "tax"; return h("label", null, h("span", null, t(l)), h("input", { value: doc.fields?.[k] ?? "", ...(num ? { inputmode: "decimal" } : k === "date" ? { type: "date" } : {}), onchange: (e) => { const v = e.target.value.trim(); doc.fields = { ...(doc.fields || {}), [k]: num ? parseAmount(v) : v }; doc.fieldsEdited = true; saveDoc(doc).catch(fail); } })); }));
-    pane.replaceChildren(kinds, facts || "", ...doc.pages.map((p, i) => h("label.page-text", null, h("span", null, doc.pages.length > 1 ? t("Page {n}", { n: i + 1 }) : t("Text")), p.text ? "" : h("p.muted", null, t("No text was found on this page.")), h("textarea", { value: p.text, rows: String(Math.min(16, Math.max(4, p.text.split("\n").length + 1))), spellcheck: "false", onchange: (e) => { p.text = e.target.value; saveDoc(doc).catch(fail); } }))),
+    pane.replaceChildren(kinds, facts || "", ...doc.pages.map((p, i) => h("label.page-text", null, h("span", null, doc.pages.length > 1 ? t("Page {n}", { n: i + 1 }) : t("Text")), p.poor ? h("div.poor", null, h("p", null, t("The writing is not sharp enough to read. Hold the phone still, come closer and use good light.")), button(t("Take it with the phone camera"), () => pickPhotos(true, async (f) => { try { toast(t("Working on it")); const c = await openPicture(f[0]), found = await findIn(c, true), q = found && found.sure ? found.quad : await askCorners(c, found && found.quad, true); if (!q) return; const page = await newPage(c, q, p.filter); free(c); doc.pages.splice(doc.pages.indexOf(p), 1, page); if (!doc.fieldsEdited) doc.fields = null; await saveDoc(doc); removePage(p).catch(() => {}); if (!dead) drawText(); } catch (e) { fail(e); } }), ".primary.wide", "camera")) : p.text ? "" : h("p.muted", null, t("No text was found on this page.")), h("textarea", { value: p.text, rows: String(Math.min(16, Math.max(4, p.text.split("\n").length + 1))), spellcheck: "false", onchange: (e) => { p.text = e.target.value; saveDoc(doc).catch(fail); } }))),
       settings().hook ? button(t("Send to my system"), () => toSystem(doc), ".quiet.wide", "send") : "");
   }
   draw();
@@ -235,7 +243,7 @@ function fillScreen(code) {
     const kindOf = (s) => (/\b(id|identity|licen[cs]e|card)\b|kimlik|ehliyet|kart/i.test(s) ? "card" : /invoice|receipt|fatura|fiş/i.test(s) ? "invoice" : undefined);
     const rows = ask.items.map((item, i) => {
       const d = docs[i]?.pages.length ? docs[i] : null, thumb = d && h("img", { alt: "" }); if (d) pics.get(d.pages[0].id + ":thumb").then((u) => (thumb.src = u));
-      return h("li" + (d ? ".got" : ""), null, h("button", { type: "button", onclick: () => (d ? go(() => docScreen(d.id)) : scan({ name: item, kind: kindOf(item), created: (n) => keep({ ...load(), [i]: n.id }), after: () => back() })) }, h("span.form-no", null, d ? icon("check") : String(i + 1)), h("span.form-name", null, h("b", null, item), d && h("small", null, t("Scanned") + " · " + pagesText(d.pages.length))), thumb || h("span.form-go", null, t("Scan"), icon("camera"))));
+      return h("li" + (d ? ".got" : ""), null, h("button", { type: "button", onclick: () => (d ? go(() => docScreen(d.id, { form: true })) : scan({ name: item, kind: kindOf(item), created: (n) => keep({ ...load(), [i]: n.id }), after: (n) => swap(() => docScreen(n.id, { form: true })) })) }, h("span.form-no", null, d ? icon("check") : String(i + 1)), h("span.form-name", null, h("b", null, item), d && h("small", null, t("Scanned") + " · " + pagesText(d.pages.length))), thumb || h("span.form-go", null, t("Scan"), icon("camera"))));
     });
     const status = h("p.muted", { role: "status" }), all = have.length === ask.items.length;
     const send = button(all ? t("Send the papers") : t("Send {n} of {m} papers", { n: have.length, m: ask.items.length }), async () => {

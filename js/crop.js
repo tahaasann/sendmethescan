@@ -18,7 +18,7 @@ export function cropScreen({ canvas, quad, missed, back, use }) {
     h("header.bar", null, iconButton("back", t("Back"), () => back()), h("h1", null, t("Set the corners"))),
     h("p.crop-hint", null, t(missed ? "Edges not found. Drag the corners onto the paper." : "Drag the four corners onto the edges of the paper.")),
     h("div.crop-room", null, stage),
-    h("footer.dock", null, h("div.row", null, button(t("Whole photo"), () => { q = WHOLE.map((p) => [...p]); draw(); }, ".quiet"), button(t("Find edges"), async () => { const p = await findIn(canvas, true); if (p) { q = p.quad.map((c) => [...c]); draw(); } }, ".quiet")), button(t("Use these corners"), () => use(q), ".primary.wide", "check")));
+    h("footer.dock", null, h("div.row", null, button(t("Whole photo"), () => { q = WHOLE.map((p) => [...p]); draw(); }, ".quiet"), button(t("Find edges"), async () => { const p = await findIn(canvas, true); if (p && p.sure) { q = p.quad.map((c) => [...c]); draw(); } }, ".quiet")), button(t("Use these corners"), () => use(q), ".primary.wide", "check")));
 
   function draw() {
     const pts = q.map(([x, y]) => `${x * 1000},${y * 1000}`); edge.setAttribute("points", pts.join(" ")); shape.setAttribute("d", `M0 0H1000V1000H0Z M${pts.join(" L")}Z`);
